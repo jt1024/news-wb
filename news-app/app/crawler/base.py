@@ -435,7 +435,104 @@ class Fetcher:
                        "www.jiading.gov.cn", "www.tjhb.gov.cn",
                        "www.fl.gov.cn", "www.cqlp.gov.cn", "www.cqsdj.gov.cn",
                        "www.cqwx.gov.cn", "www.cqxs.gov.cn", "www.psx.gov.cn",
-                       "www.zhongxian.gov.cn"}
+                       "www.zhongxian.gov.cn",
+                       # 福建市区县门户（2026-11-20 实测）：全部仅支持 http 明文，
+                       # https 会 SSL 握手失败或证书主机名不匹配。
+                       "www.changtai.gov.cn", "www.changting.gov.cn",
+                       "www.chengxiang.gov.cn", "www.datian.gov.cn",
+                       "www.dehua.gov.cn", "www.fjax.gov.cn",
+                       "www.fjfa.gov.cn", "www.fjjn.gov.cn",
+                       "www.fjjy.gov.cn", "www.fjlylc.gov.cn",
+                       "www.fjmx.gov.cn", "www.fjnh.gov.cn",
+                       "www.fjql.gov.cn", "www.fjsn.gov.cn",
+                       "www.fjsx.gov.cn", "www.fjtn.gov.cn",
+                       "www.fjxinluo.gov.cn", "www.fjyc.gov.cn",
+                       "www.fjyx.gov.cn", "www.fuding.gov.cn",
+                       "www.fuqing.gov.cn", "www.fzcangshan.gov.cn",
+                       "www.fzcl.gov.cn", "www.fzja.gov.cn",
+                       "www.fzlj.gov.cn", "www.fzmq.gov.cn",
+                       "www.gl.gov.cn", "www.guangze.gov.cn",
+                       "www.gutian.gov.cn", "www.haicang.gov.cn",
+                       "www.huian.gov.cn", "www.huli.gov.cn",
+                       "www.jiangle.gov.cn", "www.jiaocheng.gov.cn",
+                       "www.jimei.gov.cn", "www.jinjiang.gov.cn",
+                       "www.jo.gov.cn", "www.longhai.gov.cn",
+                       "www.luoyuan.gov.cn", "www.mawei.gov.cn",
+                       "www.minhou.gov.cn", "www.nanan.gov.cn",
+                       "www.pc.gov.cn", "www.pingnan.gov.cn",
+                       "www.pingtan.gov.cn", "www.pthj.gov.cn",
+                       "www.ptlc.gov.cn", "www.ptxy.gov.cn",
+                       "www.qg.gov.cn", "www.qzfz.gov.cn",
+                       "www.qzlc.gov.cn", "www.qzlj.gov.cn",
+                       "www.shanghang.gov.cn", "www.shaowu.gov.cn",
+                       "www.shishi.gov.cn", "www.siming.gov.cn",
+                       "www.smsy.gov.cn", "www.songxi.gov.cn",
+                       "www.taijiang.gov.cn", "www.wp.gov.cn",
+                       "www.wys.gov.cn", "www.xiangan.gov.cn",
+                       "www.xianyou.gov.cn", "www.xiapu.gov.cn",
+                       "www.xmta.gov.cn", "www.ya.gov.cn",
+                       "www.yongding.gov.cn", "www.yongtai.gov.cn",
+                       "www.ypzf.gov.cn", "www.zhenghe.gov.cn",
+                       "www.zherong.gov.cn", "www.zhouning.gov.cn",
+                       "www.zp.gov.cn", "yngm.gov.cn", "ynlx.gov.cn",
+                       # 福建漳州 8 区县 + 东山县 + 顺昌县（2026-11-23 实测）：
+                       # https 端口不可达（curl https 报 000），http 正常，
+                       # 必须留在 http 明文，否则 _prefer_https 升级后连接超时。
+                       "www.xc.gov.cn", "www.lwq.gov.cn",
+                       "www.yunxiao.gov.cn", "www.zhangpu.gov.cn",
+                       "www.zhaoan.gov.cn", "www.dongshandao.gov.cn",
+                       "www.fjnj.gov.cn", "www.pinghe.gov.cn",
+                       "www.huaan.gov.cn", "www.fjsc.gov.cn",
+                       # 云南区县门户（2026-11-23 实测）：以下 20 域 https 不可达
+                       # （443 无响应），http 明文正常，必须留在 http 以免
+                       # _prefer_https 升级后连接超时/502。
+                       "www.dayao.gov.cn", "www.hekou.gov.cn",
+                       "www.kman.gov.cn", "www.kmcg.gov.cn",
+                       "www.kmdc.gov.cn", "www.kmfm.gov.cn",
+                       "www.kmgd.gov.cn", "www.kmjn.gov.cn",
+                       "www.kmlq.gov.cn", "www.kmpl.gov.cn",
+                       "www.kmsl.gov.cn", "www.kmsm.gov.cn",
+                       "www.kmwh.gov.cn", "www.kmxd.gov.cn",
+                       "www.kmxs.gov.cn", "www.kmyl.gov.cn",
+                       "www.ljgucheng.gov.cn", "www.yuanjiang.gov.cn",
+                       "ynyx.gov.cn", 
+                       # 云南区县门户（2026-11-24 实测）：以下域名 https 端口
+                       # 不可达或握手失败，http 明文正常，必须留在 http 以免
+                       # _prefer_https 升级后连接超时/502。
+                       "www.bc.gov.cn", "www.cnyl.gov.cn", "www.cxs.gov.cn",
+                       "www.cxshb.gov.cn", "www.cxz.gov.cn", "www.daguan.gov.cn", "www.dayao.gov.cn",
+                       "www.deqin.gov.cn", "www.dh.gov.cn", "www.dhlc.gov.cn", "www.dhlh.gov.cn",
+                       "www.dhms.gov.cn", "www.dhyj.gov.cn", "www.diqing.gov.cn", "www.dlweishan.gov.cn",
+                       "www.eryuan.gov.cn", "www.fugong.gov.cn", "www.gongshan.gov.cn", "www.hekou.gov.cn",
+                       "www.heqing.gov.cn", "www.hh.gov.cn", "www.hhgj.gov.cn", "www.hhjs.gov.cn",
+                       "www.hhky.gov.cn", "www.hhlc.gov.cn", "www.hhlx.gov.cn", "www.hhml.gov.cn",
+                       "www.hhmz.gov.cn", "www.hhsp.gov.cn", "www.hhx.gov.cn", "www.hhyy.gov.cn",
+                       "www.hongta.gov.cn", "www.huaning.gov.cn", "www.huize.gov.cn",
+                       "www.jcx.gov.cn", "www.jianchuan.gov.cn", "www.jingdong.gov.cn", "www.jinggu.gov.cn",
+                       "www.jinping.gov.cn", "www.kman.gov.cn", "www.kmcg.gov.cn", "www.kmdc.gov.cn",
+                       "www.kmfm.gov.cn", "www.kmgd.gov.cn", "www.kmjn.gov.cn", "www.kmlq.gov.cn",
+                       "www.kmpl.gov.cn", "www.kmsl.gov.cn", "www.kmsm.gov.cn", "www.kmwh.gov.cn",
+                       "www.kmxd.gov.cn", "www.kmxs.gov.cn", "www.kmyl.gov.cn",
+                       "www.lanping.gov.cn", "www.lijiang.gov.cn", "www.ljgucheng.gov.cn", "www.longling.gov.cn",
+                       "www.longyang.gov.cn", "www.ludian.gov.cn", "www.lufeng.gov.cn", "www.luliang.gov.cn",
+                       "www.luoping.gov.cn", "www.malong.gov.cn", "www.mdx.gov.cn", "www.menglian.gov.cn",
+                       "www.midu.gov.cn", "www.ninger.gov.cn", "www.pezhenyuan.gov.cn",
+                       "www.pingbian.gov.cn", "www.puershi.gov.cn", "www.qiaojia.gov.cn", "www.qj.gov.cn",
+                       "www.qjfy.gov.cn", "www.ql.gov.cn", "www.rl.gov.cn", "www.sfs.gov.cn",
+                       "www.shidian.gov.cn", "www.smqzf.gov.cn", "www.suijiang.gov.cn", "www.tengchong.gov.cn",
+                       "www.tonghai.gov.cn", "www.weixi.gov.cn", "www.weixin.gov.cn", "www.xianggelila.gov.cn",
+                       "www.xiangyun.gov.cn", "www.ximeng.gov.cn", "www.xinping.gov.cn", "www.xsbn.gov.cn",
+                       "www.xw.gov.cn", "www.yangbi.gov.cn", "www.yaoan.gov.cn",
+                       "www.ylx.gov.cn", "www.ym.gov.cn", "www.yncn.gov.cn",
+                       "www.yncxym.gov.cn", "www.yndali.gov.cn", "www.ynjc.gov.cn",
+                       "www.ynlf.gov.cn", "www.ynljys.gov.cn", "www.ynls.gov.cn",
+                       "www.ynmh.gov.cn", "www.ynml.gov.cn", "www.ynnh.gov.cn",
+                       "www.ynnl.gov.cn", "www.ynsz.gov.cn", "www.ynwd.gov.cn",
+                       "www.ynws.gov.cn", "www.ypx.gov.cn", "www.yr.gov.cn",
+                       "www.yuanjiang.gov.cn", "www.yuxi.gov.cn", "www.yxes.gov.cn",
+                       "www.zgnj.gov.cn", "www.zhanyi.gov.cn", "www.ztyj.gov.cn", "www.zx.gov.cn",
+                       "www.zyq.gov.cn", "ynys.gov.cn", "ynyx.gov.cn",
+                       "ynzk.gov.cn"}
 
     @staticmethod
     def _prefer_https(url: str) -> str:
@@ -493,12 +590,30 @@ class Fetcher:
                 if waf.solve_eo(url, resp.text):
                     waf.apply_cookie(client, url)
                     resp = await client.get(url)
+            # window.open 一次性参数挑战（福建南平系等）：200 + 小体积混淆 JS，
+            # 解出带 token 的放行 URL 后重放；放行窗口短暂，需立即重放。
+            elif waf.is_lmcl_challenge(resp.status_code, resp.text):
+                log.warning("window.open challenge on %s, solving", url)
+                target = waf.solve_lmcl(url, resp.text)
+                if target:
+                    # 这类站点多为 http-only，且 https 证书可能已过期；
+                    # 放行 URL 统一按 http 请求，避免证书校验失败。
+                    if target.startswith("https://"):
+                        target = "http://" + target[len("https://"):]
+                    resp = await client.get(target)
+                    if waf.is_lmcl_challenge(resp.status_code, resp.text):
+                        # 放行 URL 仍返回挑战：改用 curl 直连放行 URL
+                        return await self._curl_get(target)
             resp.raise_for_status()
             politeness.note_success(url)
             return self._decode(resp)
         except (
             httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError,
             httpx.HTTPStatusError,
+            # ProxyError 与 ConnectError 同为 TransportError 的平行子类，原捕获
+            # 列表漏掉它：站点走代理返回 502 时会直接抛出、无法走 curl 兜底
+            # （2026-11-23 实测福建漳州 8 区县 + 东山县即因此抓不到）。
+            httpx.ProxyError,
         ) as e:
             # 国密 TLS 不兼容、网关 403/429、WAF 挑战等：交给 curl 子进程直连兜底。
             # curl 走独立进程链路，能绕过 Python 侧的连接/代理限制。
@@ -519,41 +634,67 @@ class Fetcher:
         except (UnicodeDecodeError, LookupError):
             return resp.text
 
-    async def _curl_get(self, url: str) -> str:
-        # -w 把状态码写在末尾分隔符后，避免把 403/WAF 挑战页当成正文入库
-        marker = "\n__CURL_HTTP_CODE__:"
-        cmd = [
-            "curl", "-sS", "-L", "--compressed", "-m", str(config.FETCH_TIMEOUT),
-            "-A", config.USER_AGENT, "-H", "Accept-Language: zh-CN,zh;q=0.9",
-            "-w", marker + "%{http_code}", url,
-        ]
-        ck = waf.cookie_header(url)
-        if ck:
-            cmd[1:1] = ["-b", ck]
-        await politeness.wait_turn(url)
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await proc.communicate()
-        if proc.returncode != 0:
-            raise RuntimeError(f"curl failed: {stderr.decode(errors='ignore')[:200]}")
-        for enc in ("utf-8", "gb18030"):
-            try:
-                text = stdout.decode(enc)
-                break
-            except UnicodeDecodeError:
-                continue
-        else:
-            text = stdout.decode("utf-8", errors="ignore")
-        if marker in text:
-            body, _, code = text.rpartition(marker)
-            code = code.strip()[:3]
-            if code in ("429", "503"):
-                politeness.note_rate_limited(url)
-                raise RuntimeError(f"HTTP {code} rate limited for {url}")
-            if not code.startswith("2"):
-                raise RuntimeError(f"HTTP {code} for {url}")
+    async def _curl_get(self, url: str, attempts: int = 4) -> str:
+        """curl 子进程直连兜底。
+
+        代理链路（HTTP_PROXY/NO_PROXY 环境变量）对部分政务站点会返回
+        「CONNECT tunnel failed, response 502」，而同一 URL 直连完全正常
+        （2026-11-23 实测福建漳州 8 区县 + 东山县）。因此：
+          * 首次尝试走默认（尊重环境代理）；
+          * 失败后重试并显式 --noproxy '*' 绕过代理直连；
+          * 仍失败则按原样抛错。
+        """
+        last_err: Exception | None = None
+        for attempt in range(attempts):
+            # -w 把状态码写在末尾分隔符后，避免把 403/WAF 挑战页当成正文入库
+            marker = "\n__CURL_HTTP_CODE__:"
+            cmd = [
+                # -k：部分政务站（WAF 如 sansec、CDN）证书链在系统 CA 中不完整，
+                # 严格校验会直接失败；这些是公开政务信息，跳过证书校验可接受。
+                "curl", "-sS", "-L", "-k", "--compressed", "-m", str(config.FETCH_TIMEOUT),
+                "-A", config.USER_AGENT, "-H", "Accept-Language: zh-CN,zh;q=0.9",
+            ]
+            if attempt > 0:
+                # 第二次起绕过代理直连；偶发失败多为代理/连接池短暂抖动，
+                # 退避后重试即可（实测同一 URL 重试即恢复 200）。
+                cmd += ["--noproxy", "*"]
+            cmd += ["-w", marker + "%{http_code}", url]
+            ck = waf.cookie_header(url)
+            if ck:
+                cmd[1:1] = ["-b", ck]
+            await politeness.wait_turn(url)
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await proc.communicate()
+            if proc.returncode != 0:
+                last_err = RuntimeError(
+                    f"curl failed: {stderr.decode(errors='ignore')[:200]}")
+                if attempt < attempts - 1:
+                    await asyncio.sleep(2.0 * (attempt + 1))
+                    continue
+                raise last_err
+            for enc in ("utf-8", "gb18030"):
+                try:
+                    text = stdout.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                text = stdout.decode("utf-8", errors="ignore")
+            if marker in text:
+                body, _, code = text.rpartition(marker)
+                code = code.strip()[:3]
+                if code in ("429", "503"):
+                    politeness.note_rate_limited(url)
+                    raise RuntimeError(f"HTTP {code} rate limited for {url}")
+                if not code.startswith("2"):
+                    last_err = RuntimeError(f"HTTP {code} for {url}")
+                    if attempt < attempts - 1:
+                        await asyncio.sleep(2.0 * (attempt + 1))
+                        continue
+                    raise last_err
             politeness.note_success(url)
             text = body
         return text
@@ -638,7 +779,117 @@ class Fetcher:
             html = await self.get(client, url)
         if self.source.fetch_type == "rss":
             return self._parse_rss(html)[:max_items]
-        return self._parse_list(html, list_base=url)[:max_items]
+        items = self._parse_list(html, list_base=url)
+        if len(items) < 5:
+            # 云南大理/楚雄等站：列表 DOM 里锚文本为空（标题由前端 JS 填），
+            # 数据放在页面内嵌的 var articleList = [...] 里。
+            extra = self._parse_embedded_json_list(html)
+            if extra:
+                known = {i.url for i in items}
+                items = items + [i for i in extra if i.url not in known]
+        return items[:max_items]
+
+    def _parse_embedded_json_list(self, html_text: str) -> list[ListItem]:
+        """从 HTML 内嵌的 JS 数据块里提取文章列表。
+
+        云南大理/楚雄等站（``/xxxrmzf/c<id>/pc/list.html``）把栏目数据放在
+        页面内的 ``var articleList = [{...}]`` 里：每条含 title/showTitle、
+        pubDate、urls.pc（详情页地址）。这些链接的 DOM 锚文本为空（标题由
+        前端 JS 填充），常规 DOM 解析一条都拿不到，但数据块里字段完整。
+
+        返回 ListItem 列表；解析不到返回空列表。
+        """
+        import json
+
+        # 常见变量名：articleList / articleData / recordList / listData 等
+        var_pat = re.compile(
+            r"var\s+(?:articleList|articleData|recordList|listData|dataList|contentList)"
+            r"\s*=\s*(\[)", re.S)
+        out: list[ListItem] = []
+        seen: set[str] = set()
+        base = self.source.base_url or self.source.list_url
+        for m in var_pat.finditer(html_text):
+            start = m.start(1)
+            # 用括号配平截取完整 JSON 数组（跳过字符串里的括号）
+            depth, i, in_str, esc = 0, start, False, False
+            while i < len(html_text):
+                ch = html_text[i]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif ch == "\\":
+                        esc = True
+                    elif ch == '"':
+                        in_str = False
+                else:
+                    if ch == '"':
+                        in_str = True
+                    elif ch == "[":
+                        depth += 1
+                    elif ch == "]":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                i += 1
+            if depth != 0:
+                continue
+            blob = html_text[start:i + 1]
+            try:
+                rows = json.loads(blob)
+            except Exception:
+                # 个别条目尾逗号 / 单引号，宽松处理
+                try:
+                    rows = json.loads(re.sub(r",\s*([\]}])", r"\1", blob))
+                except Exception:
+                    continue
+            if not isinstance(rows, list):
+                continue
+            for a in rows:
+                if not isinstance(a, dict):
+                    continue
+                title = (a.get("title") or a.get("showTitle") or a.get("name")
+                         or a.get("docTitle") or "")
+                title = _clean_title(str(title))
+                if not title or len(title) < 6:
+                    continue
+                url = ""
+                urls = a.get("urls")
+                if isinstance(urls, str):
+                    # 这套 CMS 把 urls 存成 JSON 字符串：'{"pc":"/xxx/content_1.html"}'
+                    try:
+                        urls = json.loads(urls)
+                    except Exception:
+                        urls = None
+                if isinstance(urls, dict):
+                    for key in ("pc", "html", "web", "mobile"):
+                        v = urls.get(key)
+                        if isinstance(v, str) and v:
+                            url = v
+                            break
+                if not url:
+                    for key in ("url", "link", "href", "docUrl"):
+                        v = a.get(key)
+                        if isinstance(v, str) and v:
+                            url = v
+                            break
+                if not url:
+                    continue
+                url = urljoin(base, url.strip())
+                if url in seen:
+                    continue
+                seen.add(url)
+                pub = None
+                for key in ("pubDate", "publishTime", "pubDateStr", "releaseTime",
+                            "createTime", "date", "DOCRELPUBTIME"):
+                    v = a.get(key)
+                    if isinstance(v, str) and v.strip():
+                        pub = _parse_date(v.strip())
+                        if pub:
+                            break
+                out.append(ListItem(url=url, title=title, publish_time=pub))
+                if len(out) >= 100:
+                    return out
+        return out
 
     def _parse_json_list(self, raw: str) -> list[ListItem]:
         """解析 JSON 接口列表。
@@ -912,18 +1163,51 @@ class Fetcher:
         strip_tags = ["script", "style", "nav", "header", "footer", "iframe"]
         if not custom_content:
             strip_tags.append("form")
-        for t in soup(strip_tags):
-            t.decompose()
 
-        node = None
-        for sel in (
+        # 正文容器候选（政务站常见形态）：
+        #   #zoom/#zoombox/#ivs_content/.TRS_Editor（通用）
+        #   #zoomcon/.zw（南方网建站平台，广东多数地市）
+        #   [id^=vsb_content]/.wzcon/.v_news_content（江苏、云南楚雄系等，
+        #     详情页形如 /info/<栏目id>/<id>.htm，正文在 form 容器内）
+        content_selectors = (
             custom_content,
             "#zoom", "#zoombox", "#ivs_content", ".TRS_Editor",
-            "#zoomcon", ".zw",  # 南方新闻网建站平台（广东多数地市通用）
+            "#zoomcon", ".zw",
+            "[id^=vsb_content]", ".wzcon", ".v_news_content",
+            "#vsb_content", ".news_content", ".news_txt",
             ".content_article", ".article-content", ".article", ".main-txt",
             ".conNews", ".detailCon", ".tyxl_nr_con", ".UCAP-CONTENT",
             "#content", ".content", "article",
-        ):
+        )
+
+        # 先在「未清理」的 soup 上定位正文容器：部分站（如云南楚雄系）把整个正文
+        # 放在 <form> 里（如 div#vsb_content_4 的直接父级就是 form），
+        # 先 decompose form 会把正文一并删掉，导致正文提取为空。
+        pre_node = None
+        for sel in content_selectors:
+            if not sel:
+                continue
+            n = soup.select_one(sel)
+            if n and len(n.get_text(strip=True)) > (20 if sel == custom_content else 80):
+                pre_node = n
+                break
+
+        # 正文容器在 form 内时，保留 form 不清理（否则正文被连带删除）
+        keep_form = False
+        if pre_node is not None:
+            for anc in pre_node.parents:
+                if getattr(anc, "name", None) == "form":
+                    keep_form = True
+                    break
+        tags = [t for t in strip_tags if not (t == "form" and keep_form)]
+        for t in soup(tags):
+            t.decompose()
+
+        node = None
+        if pre_node is not None and pre_node.parent is not None:
+            # 容器本体未被 decompose 掉，直接采用
+            node = pre_node
+        for sel in content_selectors:
             if not sel:
                 continue
             node = soup.select_one(sel)

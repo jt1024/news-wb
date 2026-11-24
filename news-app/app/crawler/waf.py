@@ -412,6 +412,89 @@ def solve_eo(url: str, body: str) -> str | None:
     return _cache(_host_of(url), "; ".join(parts), 3600)
 
 
+# ---------------- window.open 一次性 URL 参数挑战（福建南平系等）----------------
+
+# 特征：HTTP 200 但正文只有一段混淆 JS（<3KB），函数名每次随机（如 xFC/iF4），
+# 解码后执行 `window.open(tN+"?LMCL=XXX"+VK,"_self")`——即带一次性查询参数
+# 重访同一页面即放行。放行有短暂窗口，窗口内请求该站任意路径都能通过。
+_LMCL_SCRIPT_RE = re.compile(r"<script>(.*?)</script>", re.S)
+
+_LMCL_SHIM = """
+var __url = '';
+var __ck = '';
+var __nav = { userAgent: '%(ua)s', appName: 'Netscape', appVersion: '5.0',
+              platform: 'MacIntel', language: 'zh-CN', languages: 'zh-CN,zh',
+              cookieEnabled: true, onLine: true, webdriver: false,
+              plugins: { length: 0 }, mimeTypes: { length: 0 } };
+var navigator = __nav;
+var screen = { width: 1440, height: 900, availWidth: 1440, availHeight: 860,
+               colorDepth: 24, pixelDepth: 24 };
+var location = { href: '%(url)s', hostname: '%(host)s', protocol: 'http:',
+                 pathname: '/', search: '', hash: '',
+                 replace: function(u){ __url = u; }, assign: function(u){ __url = u; },
+                 reload: function(){} };
+var document = {
+  cookie: '', referrer: '', title: '', domain: '%(host)s', readyState: 'complete',
+  set cookie(v){ __ck = v; }, get cookie(){ return __ck; },
+  createElement: function(){ return { style: {}, setAttribute: function(){},
+                                     appendChild: function(){}, getContext: function(){ return {}; } }; },
+  getElementsByTagName: function(){ return []; },
+  querySelector: function(){ return null; }, querySelectorAll: function(){ return []; },
+  getElementById: function(){ return null; },
+  addEventListener: function(){}, body: { appendChild: function(){} },
+  head: { appendChild: function(){} }
+};
+var window = this;
+window.window = window;
+window.document = document;
+window.navigator = navigator;
+window.location = location;
+window.open = function(u, t){ __url = u; return null; };
+var __stc = 0;
+function setTimeout(fn, ms){ if (typeof fn === 'string' && __stc++ < 5) { eval(fn); } }
+function setInterval(fn, ms){ }
+function clearTimeout(){}
+function clearInterval(){}
+function alert(){}
+function confirm(){ return true; }
+"""
+
+
+def is_lmcl_challenge(status_code: int, body: str) -> bool:
+    """识别「200 + 小体积混淆 JS + window.open」型挑战。"""
+    if status_code != 200 or len(body) >= 3000:
+        return False
+    if "window.open" not in body and "window.location" not in body:
+        return False
+    return bool(_LMCL_SCRIPT_RE.search(body))
+
+
+def solve_lmcl(url: str, body: str) -> str | None:
+    """解 window.open 型挑战，返回放行 URL（含一次性参数）。失败返回 None。"""
+    if quickjs is None:
+        log.warning("quickjs 未安装，跳过 window.open 挑战求解")
+        return None
+    m = _LMCL_SCRIPT_RE.search(body or "")
+    if not m:
+        return None
+    host = _host_of(url)
+    ctx = quickjs.Context()
+    try:
+        ctx.eval(_LMCL_SHIM % {"ua": config.USER_AGENT, "url": url, "host": host})
+        ctx.eval(m.group(1))
+    except Exception as e:  # quickjs 异常不影响主流程
+        log.warning("window.open challenge failed for %s: %s", host, str(e)[:120])
+        return None
+    target = ctx.eval("__url") or ""
+    if not target:
+        return None
+    if not target.startswith("http"):
+        from urllib.parse import urljoin
+        target = urljoin(url, target)
+    log.info("window.open challenge solved for %s -> %s", host, target[:120])
+    return target
+
+
 # ---------------- 公共 ----------------
 
 def _parse_expires(raw_cookie: str) -> float | None:

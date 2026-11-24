@@ -14,6 +14,8 @@ from .shandong_district_batch2 import SHANDONG_DISTRICT_BATCH2  # noqa: F401
 from .guangdong_district_sources import GUANGDONG_DISTRICT_SOURCES  # noqa: F401
 from .hainan_sources import HAINAN_SOURCES  # noqa: F401
 from .municipal_district_sources import MUNICIPAL_DISTRICT_SOURCES  # noqa: F401
+from .fujian_sources import FUJIAN_SOURCES  # noqa: F401
+from .yunnan_sources import YUNNAN_SOURCES  # noqa: F401
 
 # 港澳台地区分组（固定展示顺序）。「港澳综合」收中央港澳工作部门的跨地区稿件。
 AREA_LABELS = ("中国香港", "中国澳门", "中国台湾", "港澳综合")
@@ -760,3 +762,17 @@ SEED_SOURCES.extend(HAINAN_SOURCES)
 # 北京/上海/天津各区 + 重庆各区县，level=district；70 源经 Fetcher+curl 实测
 # 列表可解析、正文非空；9 域因 https 证书问题走 http 明文白名单。
 SEED_SOURCES.extend(MUNICIPAL_DISTRICT_SOURCES)
+
+# ===== 福建省区市县门户（2026-11-20 接入，73 源）=====
+# 覆盖福州/厦门/莆田/三明/泉州/漳州/南平/龙岩/宁德 9 市，level=district；
+# 域名取自福建省政府门户 www.fj.gov.cn 首页「市、县(区)」全集链接，逐一核对。
+# 73 源经 Fetcher+curl 实测列表可解析、正文非空；全部仅支持 http，
+# 已登记 73 个域名到 base.Fetcher.HTTP_ONLY_HOSTS。
+SEED_SOURCES.extend(FUJIAN_SOURCES)
+
+# ===== 云南省区市县门户（2026-11-24 接入）=====
+# 覆盖 16 个州市/自治州，level=district；域名取自省政府门户导航、各州市门户
+# 「县市区网站」导航及州县政府网站年度报表等官方汇总表。
+# 98 源经 Fetcher 实测列表可解析、正文非空；https 不可达的域名已登记
+# base.Fetcher.HTTP_ONLY_HOSTS。
+SEED_SOURCES.extend(YUNNAN_SOURCES)

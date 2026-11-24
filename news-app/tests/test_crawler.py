@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 
 from app.crawler import waf
+from app.models import Source
 
 from app.crawler.base import (
     Fetcher,
@@ -647,5 +648,133 @@ class TextFromNodeTests(unittest.TestCase):
         self.assertIn("11月1日，大会召开，2026年目标明确。", out)
 
 
+class ProxyErrorFallbackTests(unittest.TestCase):
+    """httpx.ProxyError 必须走 curl 兜底（2026-11-23 福建漳州 10 站修复）。
+
+    ProxyError 与 ConnectError 同为 TransportError 的平行子类，若不捕获，
+    站点经代理返回 502 时会直接抛出、无法走 curl 直连兜底。
+    """
+
+    def test_proxy_error_is_captured_in_fallback_list(self):
+        import inspect
+        from app.crawler.base import Fetcher as F
+        src = inspect.getsource(F.get)
+        self.assertIn("httpx.ProxyError", src)
+
+    def test_proxy_error_subclass_relation(self):
+        # 确认 ProxyError 确实不在 ConnectError 分支里（这正是原 bug 根因）
+        self.assertFalse(issubclass(httpx.ProxyError, httpx.ConnectError))
+        self.assertTrue(issubclass(httpx.ProxyError, httpx.TransportError))
+
+    def test_curl_get_supports_noproxy_retry(self):
+        import inspect
+        from app.crawler.base import Fetcher as F
+        src = inspect.getsource(F._curl_get)
+        self.assertIn("--noproxy", src)
+        self.assertIn("attempts", inspect.signature(F._curl_get).parameters)
+
+
+class LmclChallengeTests(unittest.TestCase):
+    """window.open 一次性参数型 WAF 挑战（福建南平系等）。"""
+
+    CHALLENGE = (
+        '<html><body><script>'
+        'var tN="http://www.example.gov.cn/", VK="";'
+        'function xFC(a,b,c){var x=[];x[0]=1;'
+        'window.open(tN+"?LMCL=ABCDEF"+VK,"_self");}'
+        'xFC(27,"","");'
+        '</script></body></html>'
+    )
+
+    def test_detects_small_obfuscated_page(self):
+        self.assertTrue(waf.is_lmcl_challenge(200, self.CHALLENGE))
+
+    def test_normal_page_not_flagged(self):
+        normal = "<html><body>" + ("正常内容" * 900) + "</body></html>"
+        self.assertFalse(waf.is_lmcl_challenge(200, normal))
+
+    def test_non_200_not_flagged(self):
+        self.assertFalse(waf.is_lmcl_challenge(404, self.CHALLENGE))
+
+    def test_solve_extracts_target_url(self):
+        target = waf.solve_lmcl("http://www.example.gov.cn/", self.CHALLENGE)
+        if waf.quickjs is None:
+            self.skipTest("quickjs 未安装")
+        self.assertIsNotNone(target)
+        self.assertIn("LMCL=", target)
+
+
+class FujianHttpOnlyHostTests(unittest.TestCase):
+    """福建政务站仅支持 http，_prefer_https 升级后不可达，必须留在白名单。"""
+
+    HOSTS = [
+        "www.xc.gov.cn", "www.lwq.gov.cn", "www.yunxiao.gov.cn", "www.zhangpu.gov.cn",
+        "www.zhaoan.gov.cn", "www.dongshandao.gov.cn", "www.fjnj.gov.cn",
+        "www.pinghe.gov.cn", "www.huaan.gov.cn", "www.fjsc.gov.cn",
+    ]
+
+    def test_zzhou_sources_in_http_only_hosts(self):
+        for h in self.HOSTS:
+            self.assertIn(h, Fetcher.HTTP_ONLY_HOSTS, f"{h} 缺 http-only 白名单")
+
+    def test_prefer_https_keeps_http_for_whitelisted(self):
+        for h in self.HOSTS:
+            url = Fetcher._prefer_https(f"http://{h}/x")
+            self.assertTrue(url.startswith("http://"), f"{h} 被升级成了 https")
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmbeddedJsonListTests(unittest.TestCase):
+    """从 HTML 内嵌 JS 数据块提取文章列表（云南大理/楚雄等 CMS）。
+
+    这类站的列表 DOM 里锚文本为空（标题由前端 JS 填充），数据放在
+    `var articleList = [{...}]` 里，字段含 title/showTitle、pubDate、
+    urls.pc（注意 urls 常是 JSON 字符串而非对象）。
+    """
+
+    def _src(self):
+        return Source(
+            name="t", region_province="云南省", region_city="大理白族自治州",
+            region_district="漾濞彝族自治县", level="district",
+            base_url="http://www.yangbi.gov.cn/",
+            list_url="http://www.yangbi.gov.cn/ybxrmzf/c102199/pc/list.html",
+            fetch_type="html", selector_config={}, enabled=1)
+
+    def _html(self):
+        return (
+            '<html><body><script>var articleList = ['
+            '{"title":"漾濞亮相大理特色产业嘉年华","pubDate":"2026-11-20 00:05",'
+            '"urls":"{\\"pc\\":\\"/ybxrmzf/c102199/pc/content/2125025616/content_2125025616.html\\"}"},'
+            '{"title":"州庆成就展上的漾濞：一颗核桃","pubDate":"2026-11-19 10:00",'
+            '"urls":"{\\"pc\\":\\"/ybxrmzf/c102199/pc/content/2125025617/content_2125025617.html\\"}"}'
+            '];</script></body></html>'
+        )
+
+    def test_extracts_articles_from_embedded_json(self):
+        f = Fetcher(self._src())
+        items = f._parse_embedded_json_list(self._html())
+        self.assertEqual(len(items), 2)
+        self.assertIn("漾濞", items[0].title)
+        self.assertIn("content_2125025616", items[0].url)
+        self.assertTrue(items[0].url.startswith("http://www.yangbi.gov.cn/"))
+
+    def test_parses_publish_time(self):
+        f = Fetcher(self._src())
+        items = f._parse_embedded_json_list(self._html())
+        self.assertIsNotNone(items[0].publish_time)
+        self.assertEqual(items[0].publish_time.strftime("%Y-%m-%d"), "2026-11-20")
+
+    def test_no_embedded_json_returns_empty(self):
+        f = Fetcher(self._src())
+        self.assertEqual(f._parse_embedded_json_list("<html><body>普通页面</body></html>"), [])
+
+    def test_urls_as_dict_also_supported(self):
+        html = ('<script>var articleList = [{"title":"标题内容足够长测试",'
+                '"pubDate":"2026-11-20","urls":{"pc":"/a/content_1.html"}}];</script>')
+        f = Fetcher(self._src())
+        items = f._parse_embedded_json_list(html)
+        self.assertEqual(len(items), 1)
+        self.assertIn("content_1.html", items[0].url)
