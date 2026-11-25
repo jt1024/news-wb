@@ -135,11 +135,11 @@ async def interpret_single(news_id: int, db: Session = Depends(get_db)):
     """手动触发单篇 AI 解读（前台详情页按钮）。"""
     import asyncio
 
-    from .. import config
+    from ..ai import settings
     from ..ai.pipeline import interpret_one
 
-    if not config.ai_enabled():
-        raise HTTPException(400, "AI 未配置：请在 .env 设置 AI_PROVIDER 与 AI_API_KEY")
+    if not settings.enabled():
+        raise HTTPException(400, "AI 未配置：请在后台「AI 模型配置」填写 Provider 与 API Key")
     n = db.get(News, news_id)
     if not n:
         raise HTTPException(404, "not found")

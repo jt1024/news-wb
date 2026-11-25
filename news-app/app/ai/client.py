@@ -2,12 +2,14 @@
 
 主通道额度耗尽（402）时，若配置了备用通道会自动重放本次请求并继续解读；
 未配置则原样抛出 AIQuotaError，由调度器负责中止本轮解读并推送告警。
+
+配置来自 app.ai.settings（后台可填、覆盖 .env），改完下一条请求即生效。
 """
 import logging
 
 import httpx
 
-from .. import config
+from . import settings
 
 log = logging.getLogger("ai")
 
@@ -52,23 +54,25 @@ def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 4000,
     推理模型（MiniMax-M3 等）的思考过程会占用输出 token，默认 4000 留足余量。
     meta 若传入，会写入本次实际使用的模型名，供调用方记录到 news.ai_model。
     """
-    if not config.ai_enabled():
-        raise RuntimeError("AI 未配置：请在 .env 中设置 AI_PROVIDER 与 AI_API_KEY")
+    cfg = settings.get_all()  # 读一次快照，后台改配置下一条请求即生效
+    if not (cfg["AI_PROVIDER"] and cfg["AI_API_KEY"]):
+        raise RuntimeError("AI 未配置：请在后台「AI 模型配置」填写 Provider 与 API Key")
 
-    primary_model = model or config.ai_model()
+    primary_model = model or settings.model()
     if meta is not None:
         meta["model"] = primary_model
     try:
-        return _post_chat(config.ai_base_url(), config.AI_API_KEY, primary_model,
+        return _post_chat(settings.base_url(), cfg["AI_API_KEY"], primary_model,
                           messages, temperature, max_tokens)
     except AIQuotaError:
-        if not config.ai_fallback_enabled():
+        if not settings.fallback_enabled():
             raise
-        fallback_model = config.ai_fallback_model()
+        fb_model = settings.fallback_model()
         log.warning("AI 主通道额度耗尽，自动切换备用通道 %s / %s",
-                    config.AI_FALLBACK_PROVIDER, fallback_model)
-        content = _post_chat(config.ai_fallback_base_url(), config.AI_FALLBACK_API_KEY,
-                             fallback_model, messages, temperature, max_tokens)
+                    settings.fallback_provider(), fb_model)
+        content = _post_chat(settings.fallback_base_url(),
+                             settings.get_setting("AI_FALLBACK_API_KEY"),
+                             fb_model, messages, temperature, max_tokens)
         if meta is not None:
-            meta["model"] = fallback_model
+            meta["model"] = fb_model
         return content

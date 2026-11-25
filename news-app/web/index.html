@@ -349,7 +349,9 @@ async function load() {
   const params = buildParams();
   document.getElementById("list").innerHTML = '<div class="state">加载中…</div>';
   const r = await fetch("/api/news?" + params, {headers: H});
-  if (r.status === 401) return location.href = "/login.html";
+  // 401 必须用 logout() 清掉 localStorage 里的失效 token 再跳登录页。
+  // 直接 href 跳转会留下失效 token，登录页见到 token 又跳回首页 → 死循环闪烁。
+  if (r.status === 401) return logout();
   const data = await r.json();
   render(data);
 }

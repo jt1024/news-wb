@@ -31,6 +31,9 @@ data/
 publish-app/
 *.genie
 
+# ===== 误入的 WorkBuddy Desktop 自身配置（非本项目文件）=====
+news-app/package.json
+
 # ===== 系统文件 =====
 .DS_Store
 Thumbs.db

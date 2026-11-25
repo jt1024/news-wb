@@ -13,6 +13,7 @@ from .. import config
 from ..db import SessionLocal
 from ..models import News, Tag
 from .client import AIQuotaError, AIRateLimitError, chat
+from . import settings
 
 log = logging.getLogger("ai.pipeline")
 
@@ -53,7 +54,7 @@ def is_policy_like(news: News) -> bool:
 
 
 def pick_model(news: News) -> str:
-    return config.ai_strong_model() if is_policy_like(news) else config.ai_model()
+    return settings.strong_model() if is_policy_like(news) else settings.model()
 
 
 def build_prompt(news: News) -> str:
@@ -150,7 +151,7 @@ def _apply_result(db: Session, news: News, data: dict, model: str = ""):
         news.ai_confidence = max(0.0, min(1.0, float(data.get("confidence", 0.5))))
     except (TypeError, ValueError):
         news.ai_confidence = 0.5
-    news.ai_model = model or config.ai_model()
+    news.ai_model = model or settings.model()
     news.ai_error = ""
     news.content_type = data.get("content_type", "news")
     if news.content_type not in ("news", "notice", "policy", "interpretation", "procurement"):
@@ -236,7 +237,7 @@ def interpret_rough_batch(db: Session, news_list: list[News],
             raw = chat(
                 [{"role": "system", "content": ROUGH_SYSTEM_PROMPT},
                  {"role": "user", "content": prompt}],
-                model=config.ai_model(), meta=meta, max_tokens=4000,
+                model=settings.model(), meta=meta, max_tokens=4000,
             )
             data = parse_llm_json(raw)
         except AIQuotaError:
@@ -272,7 +273,7 @@ def interpret_rough_batch(db: Session, news_list: list[News],
             news.ai_key_points = []
             news.ai_analysis = ""
             news.ai_confidence = 0.4
-            news.ai_model = meta.get("model") or config.ai_model()
+            news.ai_model = meta.get("model") or settings.model()
             news.ai_error = ""
             news.content_type = "news"
             news.tags = list(news.tags)  # 不新增标签

@@ -42,7 +42,18 @@
   <button id="btn-login" onclick="login()">登 录</button>
 </div>
 <script>
-  if (localStorage.getItem("nb_token")) location.href = "/";
+  // 不能直接凭 localStorage 有 token 就跳首页：token 可能已过期/失效，
+  // 那样会跳到首页 → 首页 API 401 → 又跳回登录页，形成闪烁死循环。
+  // 先用它请求一个需要鉴权的轻量接口，确认真的有效才跳；否则清掉失效 token 留在登录页。
+  (async function () {
+    const t = localStorage.getItem("nb_token");
+    if (!t) return;
+    try {
+      const r = await fetch("/api/meta", {headers: {"Authorization": "Bearer " + t, "X-NB-Token": t}});
+      if (r.ok) { location.replace("/"); return; }
+    } catch (e) { /* 网络异常则留在登录页 */ }
+    localStorage.removeItem("nb_token");  // 失效 token：清除，避免再次触发跳转循环
+  })();
   async function login() {
     const btn = document.getElementById("btn-login");
     btn.disabled = true;

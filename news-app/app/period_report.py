@@ -158,10 +158,10 @@ def collect(period: str, today: date | None = None) -> dict:
 def ai_summary(d: dict) -> str:
     """生成 200 字左右政策走向综述；任何失败都降级为空串。"""
     try:
-        from . import config
+        from .ai import settings
         from .ai.client import chat
 
-        if not config.ai_enabled():
+        if not settings.enabled():
             return ""
         facts = [
             f"周期：{d['label']}，发布 {d['total']} 篇（上期 {d['prev_total']} 篇，{'增' if d['delta'] >= 0 else '减'} {abs(d['delta'])} 篇），日均 {d['daily_avg']} 篇",

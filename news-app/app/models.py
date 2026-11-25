@@ -100,6 +100,21 @@ class Tag(Base):
     category: Mapped[str] = mapped_column(String(20), default="theme")  # theme|custom
 
 
+class AiSetting(Base):
+    """AI 运行期配置：后台可填写，覆盖 .env 静态值。
+
+    key-value 存储，只放白名单键（见 app/ai/settings.py 的 EDITABLE_KEYS）。
+    API key 是敏感信息，读取返回时由路由层脱敏；写操作仅限本地后台。
+    """
+
+    __tablename__ = "ai_settings"
+
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.now, onupdate=datetime.now)
+
+
 class NewsTag(Base):
     __tablename__ = "news_tags"
     news_id: Mapped[int] = mapped_column(ForeignKey("news.id"), primary_key=True)

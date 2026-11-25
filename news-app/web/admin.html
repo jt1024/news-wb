@@ -62,6 +62,7 @@
     <button data-tab="logs">抓取日志</button>
     <button data-tab="reports">执行报告</button>
     <button data-tab="review">待复核<span class="tab-num" id="review-num" hidden>0</span></button>
+    <button data-tab="ai">AI 模型配置</button>
   </nav>
 
   <section class="card tab-panel" id="panel-overview">
@@ -123,6 +124,21 @@
     <h2>待复核 AI 解读 <span class="hint" style="font-weight:400">（默认收起，点标题展开）</span></h2>
     <div id="review"><span class="none">加载中…</span></div>
   </section>
+
+  <section class="card tab-panel" id="panel-ai" hidden>
+    <h2>AI 模型配置 <span class="hint" style="font-weight:400">（在此填写即覆盖 .env，保存后下条请求生效，无需重启）</span></h2>
+    <div class="hint" style="margin-bottom:16px;line-height:1.7">
+      主通道额度耗尽（402）时自动切换到备用通道。API Key 仅保存在本机数据库，页面显示时脱敏；
+      留空表示沿用 .env 的值，若要清空某项请用「清除覆盖」。
+    </div>
+    <div id="ai-cfg"><span class="none">加载中…</span></div>
+    <div class="row" style="margin-top:18px;flex-wrap:wrap;gap:10px">
+      <button class="btn primary" id="ai-save" onclick="saveAiSettings()">保存配置</button>
+      <button class="btn" onclick="testAi('primary')">测试主通道</button>
+      <button class="btn" onclick="testAi('fallback')">测试备用通道</button>
+      <span id="ai-msg" style="font-size:13px"></span>
+    </div>
+  </section>
 </main>
 
 <!-- 右侧抽屉：新增源 / 查看详情与编辑，避免表单挤在表格下方 -->
@@ -144,7 +160,7 @@ const H = {"Authorization": "Bearer " + TOKEN, "X-NB-Token": TOKEN, "Content-Typ
 const TASK_NAME = {fetch: "抓取更新", interpret: "AI 解读", report: "执行报告", backfill: "历史补抓"};
 const STATUS_BADGE = {running: ["运行中", "running"], ok: ["已完成", "ok"], error: ["失败", "error"]};
 const LEVEL_LABEL = {national: "国家部委", province: "省级", city: "地市级", district: "区县级", area: "港澳台地区"};
-const TABS = ["overview", "sources", "logs", "reports", "review"];
+const TABS = ["overview", "sources", "logs", "reports", "review", "ai"];
 
 /* 五个固定层级分组；二级按地区/机构名。阶段 1 引入通用实体后再改为配置驱动 */
 const GROUP_DEFS = [
@@ -158,7 +174,7 @@ const GROUP_DEFS = [
 let ACTIVE = "overview";
 let ALL_SOURCES = [];
 let RECENT_LOGS = [];
-let DIRTY = {overview: true, sources: true, logs: true, reports: true, review: true};
+let DIRTY = {overview: true, sources: true, logs: true, reports: true, review: true, ai: true};
 const OPEN_GROUPS = new Set();
 const OPEN_SUBS = new Set();
 
@@ -186,11 +202,95 @@ function nameOf(id) {
   return s ? s.name.split(" - ")[0] : "#" + id;
 }
 
+/* ---- AI 模型配置 ---- */
+const AI_FIELDS = [
+  ["AI_PROVIDER", "主 Provider", "text", "minimax / deepseek / qwen，或自定义（需填 Base URL）"],
+  ["AI_API_KEY", "主 API Key", "password", "页面脱敏显示；留空沿用 .env"],
+  ["AI_BASE_URL", "主 Base URL", "text", "自定义 OpenAI 兼容端点，留空用 Provider 内置地址"],
+  ["AI_MODEL", "主模型", "text", "如 MiniMax-M3.1-Flash，留空用 Provider 默认"],
+  ["AI_MODEL_STRONG", "精读模型（可选）", "text", "政策文件类用，留空同主模型"],
+  ["AI_FALLBACK_PROVIDER", "备用 Provider", "text", "主通道 402 时自动切换"],
+  ["AI_FALLBACK_API_KEY", "备用 API Key", "password", "页面脱敏显示"],
+  ["AI_FALLBACK_BASE_URL", "备用 Base URL", "text", "自定义端点，留空用 Provider 内置地址"],
+  ["AI_FALLBACK_MODEL", "备用模型", "text", "留空用 Provider 默认"],
+];
+let AI_PROVIDERS = [];
+
+async function loadAiSettings() {
+  const box = document.getElementById("ai-cfg");
+  box.innerHTML = '<span class="none">加载中…</span>';
+  try {
+    const data = await api("/api/admin/ai-settings");
+    const cfg = data.settings || {};
+    AI_PROVIDERS = data.providers || [];
+    const opts = ['<option value="">（留空）</option>'].concat(
+      AI_PROVIDERS.map(p => `<option value="${esc(p.id)}">${esc(p.id)} — ${esc(p.default_model)}</option>`)).join("");
+    const rows = AI_FIELDS.map(([key, label, type, hint]) => {
+      const val = cfg[key] || "";
+      const isProvider = key.includes("PROVIDER");
+      const input = isProvider
+        ? `<input type="text" id="ai-${key}" list="ai-providers" value="${esc(val)}" placeholder="${esc(hint)}" style="width:100%">`
+        : `<input type="${type}" id="ai-${key}" value="${esc(val)}" placeholder="${esc(hint)}" style="width:100%" autocomplete="off">`;
+      const cleared = val && (key === "AI_API_KEY" || key === "AI_FALLBACK_API_KEY");
+      const clearBtn = cleared
+        ? `<button class="btn danger-ghost" style="padding:2px 8px;font-size:12px" onclick="clearAiKey('${key}')">清除</button>` : "";
+      return `<div style="margin-bottom:12px">
+        <label class="hint" style="display:block;margin-bottom:3px">${esc(label)} ${clearBtn}</label>
+        ${input}
+      </div>`;
+    }).join("");
+    box.innerHTML = `<datalist id="ai-providers">${AI_PROVIDERS.map(p => `<option value="${esc(p.id)}">`).join("")}</datalist>`
+      + `<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 20px">${rows}</div>`;
+  } catch (e) {
+    box.innerHTML = `<span class="status-err">加载失败：${esc(e.message || e)}</span>`;
+  }
+}
+
+async function saveAiSettings() {
+  const msg = document.getElementById("ai-msg");
+  msg.style.color = "var(--text-2)"; msg.textContent = "保存中…";
+  const values = {};
+  AI_FIELDS.forEach(([key]) => { values[key] = document.getElementById("ai-" + key).value.trim(); });
+  try {
+    const r = await fetch("/api/admin/ai-settings", {method: "POST", headers: H, body: JSON.stringify({settings: values})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "保存失败");
+    msg.style.color = "var(--ok)";
+    msg.textContent = `已保存 ${data.written.length} 项，下条请求生效`;
+    markDirty("ai");
+  } catch (e) {
+    msg.style.color = "var(--err)"; msg.textContent = "保存失败：" + (e.message || e);
+  }
+}
+
+async function clearAiKey(key) {
+  if (!confirm("清除该项覆盖、回退 .env 原值？")) return;
+  try {
+    const r = await fetch("/api/admin/ai-settings/clear", {method: "POST", headers: H, body: JSON.stringify({keys: [key]})});
+    if (!r.ok) { const d = await r.json(); throw new Error(d.detail || "清除失败"); }
+    markDirty("ai");
+  } catch (e) { alert("清除失败：" + (e.message || e)); }
+}
+
+async function testAi(channel) {
+  const msg = document.getElementById("ai-msg");
+  msg.style.color = "var(--text-2)"; msg.textContent = "测试中…";
+  try {
+    const r = await fetch("/api/admin/ai-settings/test", {method: "POST", headers: H, body: JSON.stringify({channel})});
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || "探活失败");
+    msg.style.color = "var(--ok)";
+    msg.textContent = `${channel === "fallback" ? "备用" : "主"}通道正常 · ${data.model} · ${data.elapsed_ms}ms · 回复「${data.reply}」`;
+  } catch (e) {
+    msg.style.color = "var(--err)"; msg.textContent = "探活失败：" + (e.message || e);
+  }
+}
+
 /* ---- 页签：切换 + 按需加载，URL hash 可分享 ---- */
 function loadTab(name, force) {
   const map = {overview: () => {}, sources: loadSources,
                logs: async () => { if (!ALL_SOURCES.length) await loadSources(); renderLogs(RECENT_LOGS); },
-               reports: loadReports, review: loadReview};
+               reports: loadReports, review: loadReview, ai: loadAiSettings};
   if (force || DIRTY[name]) { map[name](); DIRTY[name] = false; }
 }
 function markDirty() {

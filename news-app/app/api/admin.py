@@ -286,3 +286,84 @@ def reject_news(news_id: int, db=Depends(get_db)):
     n.ai_analysis = ""
     db.commit()
     return {"ok": True}
+
+
+# ===== AI 模型配置（后台可填写，覆盖 .env）=====
+
+@router.get("/ai-settings")
+def admin_get_ai_settings():
+    """返回当前生效的 AI 配置（API Key 脱敏）。"""
+    from ..ai import settings
+    cfg = settings.public_config()
+    return {
+        "settings": cfg,
+        "masked_keys": sorted(settings.SECRET_KEYS),
+        "editable_keys": sorted(settings.EDITABLE_KEYS),
+        "providers": [
+            {"id": p, "base_url": u, "default_model": m}
+            for p, u, m in (
+                (k, v, config.AI_DEFAULT_MODELS.get(k, ""))
+                for k, v in config.AI_BASE_URLS.items()
+            )
+        ],
+    }
+
+
+@router.post("/ai-settings")
+def admin_save_ai_settings(body: dict):
+    """保存后台填写的配置。空字符串跳过（保留 .env 值），需清空请用 clear。"""
+    _read_only_guard()
+    from ..ai import settings
+    values = body.get("settings") if isinstance(body.get("settings"), dict) else body
+    written = settings.save_settings(values)
+    return {"ok": True, "written": written, "message": f"已保存 {len(written)} 项配置，下条请求即生效"}
+
+
+@router.post("/ai-settings/clear")
+def admin_clear_ai_settings(body: dict):
+    """清除覆盖，回退 .env 静态配置。"""
+    _read_only_guard()
+    from ..ai import settings
+    keys = body.get("keys") or []
+    if not isinstance(keys, list):
+        raise HTTPException(400, "keys 必须是数组")
+    removed = settings.clear_settings(keys)
+    return {"ok": True, "removed": removed}
+
+
+@router.post("/ai-settings/test")
+def admin_test_ai_settings(body: dict | None = None):
+    """用当前生效配置探活；不传 body 用已保存配置，传 channel=fallback 测备用通道。
+
+    不写库、不影响解读进度；返回实际使用的模型名与耗时。
+    """
+    _read_only_guard()
+    import time
+    from ..ai import settings
+    from ..ai.client import AIQuotaError, _post_chat
+
+    body = body or {}
+    channel = body.get("channel", "primary")
+    if channel == "fallback":
+        if not settings.fallback_enabled():
+            raise HTTPException(400, "备用通道未配置完整（Provider / Key / Base URL）")
+        base = settings.fallback_base_url()
+        key = settings.get_setting("AI_FALLBACK_API_KEY")
+        model = body.get("model") or settings.fallback_model()
+    else:
+        if not settings.enabled():
+            raise HTTPException(400, "主通道未配置完整（Provider / Key）")
+        base = settings.base_url()
+        key = settings.get_setting("AI_API_KEY")
+        model = body.get("model") or settings.model()
+    t0 = time.time()
+    try:
+        content = _post_chat(base, key, model,
+                             [{"role": "user", "content": "只回复两个字：正常"}],
+                             temperature=0.1, max_tokens=100)
+    except AIQuotaError as e:
+        raise HTTPException(402, str(e))
+    except Exception as e:
+        raise HTTPException(400, f"探活失败：{type(e).__name__}: {str(e)[:120]}")
+    return {"ok": True, "channel": channel, "model": model,
+            "elapsed_ms": int((time.time() - t0) * 1000), "reply": content[:80]}

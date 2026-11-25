@@ -145,7 +145,8 @@ async def _run_pipeline():
     log.info("daily job start")
     await run_fetch()
 
-    if config.ai_enabled():
+    from .ai import settings
+    if settings.enabled():
         try:
             for _ in range(50):  # 最多消化 50 批，批大小可配（INTERPRET_BATCH_SIZE）
                 r = await asyncio.to_thread(run_interpret, 0)
