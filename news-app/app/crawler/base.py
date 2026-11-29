@@ -741,7 +741,19 @@ class Fetcher:
         """取列表页。page=1 用原始 URL；page>1 按 page_pattern 或常见规则推导。
 
         推导不出分页 URL 时返回空列表，runner 据此停止翻页，绝不猜着打 404。
+        翻页（page>1）遇到 404/410 视为「没有下一页」返回空列表——多数政务站
+        只有单页栏目，推index_2.html 本就会 404；若冒泡成异常会把整源记为
+        失败、连续 3 轮误触发熔断。首页 404 仍照常抛错（那才是真的源故障）。
         """
+        try:
+            return await self._fetch_list_page(max_items, page)
+        except RuntimeError as e:
+            msg = str(e)
+            if page > 1 and ("HTTP 404" in msg or "HTTP 410" in msg):
+                return []
+            raise
+
+    async def _fetch_list_page(self, max_items: int, page: int) -> list[ListItem]:
         def _url(base: str) -> str | None:
             if page <= 1:
                 return base

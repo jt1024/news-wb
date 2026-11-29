@@ -369,7 +369,6 @@ P2 深化（`app/trends_extra.py`）：
 | `scripts/interpret_backlog.py 10 2` | 消化待解读积压（批大小、间隔秒） |
 | `scripts/discover_sources.py` | 自动探测地市站点列表页 |
 | `scripts/audit_sources.py` | 全源体检：存量噪音扫描 + 逐源实时重抓验证 |
-| `scripts/crawl_meizhou_once.py` | 一次性补跑梅州两个源（开发期遗留） |
 | `scripts/install_launchd.sh` | 注册 launchd 服务（配合双击 `run_launchd_install.command`） |
 
 每次新增源或调整选择器后建议跑一次全源体检；每日两轮的全部源状态可在执行报告里查看。

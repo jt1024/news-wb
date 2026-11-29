@@ -14,6 +14,38 @@ from app.db import Base, SessionLocal, engine
 from app.models import Source
 
 
+class PaginationNotFoundTests(unittest.IsolatedAsyncioTestCase):
+    """翻页 404 不应把整源记为失败（否则单页栏目源连续 3 轮被误熔断）。"""
+
+    async def _fetch(self, page, exc):
+        from app.crawler.base import Fetcher
+
+        f = Fetcher.__new__(Fetcher)
+        f.source = SimpleNamespace(fetch_type="html", list_url="https://x.gov.cn/index.html",
+                                   selector_config={}, base_url="https://x.gov.cn")
+        f.selectors = {}
+
+        async def boom(max_items, p):
+            raise exc
+
+        f._fetch_list_page = boom
+        return await f.fetch_list(page=page)
+
+    async def test_page2_404_returns_empty(self):
+        self.assertEqual(await self._fetch(2, RuntimeError("HTTP 404 for https://x.gov.cn/index_2.html")), [])
+
+    async def test_page2_410_returns_empty(self):
+        self.assertEqual(await self._fetch(3, RuntimeError("HTTP 410 for https://x.gov.cn/index_3.html")), [])
+
+    async def test_page1_404_still_raises(self):
+        with self.assertRaises(RuntimeError):
+            await self._fetch(1, RuntimeError("HTTP 404 for https://x.gov.cn/index.html"))
+
+    async def test_page2_timeout_still_raises(self):
+        with self.assertRaises(RuntimeError):
+            await self._fetch(2, RuntimeError("Connection timed out after 20000 milliseconds"))
+
+
 class PaginationTests(unittest.TestCase):
     def test_page_one_returns_original(self):
         url = "https://www.gz.gov.cn/xw/gzyw/index.html"
