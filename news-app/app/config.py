@@ -159,6 +159,10 @@ CRON_MINUTE = int(os.getenv("CRON_MINUTE", "30"))
 # ---- AI 解读 ----
 INTERPRET_BATCH_SIZE = int(os.getenv("INTERPRET_BATCH_SIZE", "20"))
 INTERPRET_RETRIES = int(os.getenv("INTERPRET_RETRIES", "2"))
+# 解读 worker 并发数。默认 1：MiniMax 等供应商对并发极敏感，多 worker 同时打
+# 会触发 429 限流踩踏（越重试越堵），且并发写标签会引发 StaleDataError。
+# 单 worker 串行实测单次请求约 2s，450 篇细致档约 19 分钟即可消化，稳定优先。
+INTERPRET_WORKERS = max(1, int(os.getenv("INTERPRET_WORKERS", "1")))
 # 两档解读：分界日当天及之后走细致解读（逐篇全量），之前走粗略解读
 # （一次 AI 调用打包多篇，只出短摘要），既省 token 又提速。
 ROUGH_INTERPRET_CUTOFF = os.getenv("ROUGH_INTERPRET_CUTOFF", "2026-10-01")

@@ -3,7 +3,7 @@
 用法：.venv/bin/python scripts/interpret_until_done.py <恢复时间1> [恢复时间2 ...]
   例：额度 00:01 和 05:01 恢复 → scripts/interpret_until_done.py 00:01 05:01
 
-流程：等到最近的恢复时间 → 探活 → 启动 5 个分片 worker → 等全部退出 →
+流程：等到最近的恢复时间 → 探活 → 启动 N 个分片 worker（默认 1）→ 等全部退出 →
 若仍剩待解读且因 402 中止，则等到下一个恢复时间续跑；时间表用尽或跑完即退出并打印汇总。
 """
 import os
@@ -17,8 +17,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
+from app import config  # noqa: E402
+
 DB = os.path.join(ROOT, "data", "news.db")
-WORKERS = 5
+# 并发数走配置（默认 1），避免多 worker 打 MiniMax 触发 429 踩踏。
+WORKERS = config.INTERPRET_WORKERS
 BATCH = 20
 
 
@@ -30,11 +33,19 @@ def pending() -> int:
 
 
 def quota_ok() -> bool:
-    from app.ai.client import chat, AIQuotaError
+    """探活：额度可用返回 True。
+
+    402（额度耗尽）与 429（请求限流）都算「暂时不可用」——限流是瞬时状态，
+    等下一个窗口重试即可，不该让守护脚本直接崩溃退出。
+    """
+    from app.ai.client import chat, AIQuotaError, AIRateLimitError
     try:
         chat([{"role": "user", "content": "回复OK"}], max_tokens=2000)
         return True
-    except AIQuotaError:
+    except (AIQuotaError, AIRateLimitError):
+        return False
+    except Exception:
+        # 网络抖动 / 模型返回异常等也不该让守护进程退出，等下一窗口再试。
         return False
 
 

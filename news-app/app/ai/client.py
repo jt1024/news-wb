@@ -22,6 +22,15 @@ class AIQuotaError(RuntimeError):
     """402：额度/余额不足，重试无意义，应立即停止本轮解读。"""
 
 
+class AIRefusedError(RuntimeError):
+    """422：内容被模型安全策略拒绝。
+
+    与 402 不同，重试同一个模型没有意义（改写 prompt 也一样会被拒），
+    但换一家供应商的模型通常能正常处理——所以它应该触发备用通道切换，
+    而不是像 402 那样直接中止整轮解读。
+    """
+
+
 def _post_chat(base_url: str, api_key: str, model: str, messages: list[dict],
                temperature: float, max_tokens: int) -> str:
     resp = httpx.post(
@@ -39,6 +48,10 @@ def _post_chat(base_url: str, api_key: str, model: str, messages: list[dict],
         raise AIQuotaError(f"{base_url} 返回 402：额度/余额不足，请充值或更换 API key")
     if resp.status_code == 429:
         raise AIRateLimitError("AI 返回 429：请求过于频繁")
+    if resp.status_code == 422:
+        raise AIRefusedError(
+            f"{base_url} 返回 422：内容被模型安全策略拒绝"
+        )
     resp.raise_for_status()
     data = resp.json()
     content = data["choices"][0]["message"].get("content") or ""
@@ -69,6 +82,20 @@ def chat(messages: list[dict], temperature: float = 0.3, max_tokens: int = 4000,
             raise
         fb_model = settings.fallback_model()
         log.warning("AI 主通道额度耗尽，自动切换备用通道 %s / %s",
+                    settings.fallback_provider(), fb_model)
+        content = _post_chat(settings.fallback_base_url(),
+                             settings.get_setting("AI_FALLBACK_API_KEY"),
+                             fb_model, messages, temperature, max_tokens)
+        if meta is not None:
+            meta["model"] = fb_model
+        return content
+    except AIRefusedError:
+        # 422 是内容级拒答：同一个模型重试必然仍被拒，但换供应商的模型通常能过。
+        # 配了备用通道就走备用通道兜底；没配则原样抛出，标记该篇失败。
+        if not settings.fallback_enabled():
+            raise
+        fb_model = settings.fallback_model()
+        log.warning("AI 主通道拒绝该内容（422），切换备用通道 %s / %s 重试",
                     settings.fallback_provider(), fb_model)
         content = _post_chat(settings.fallback_base_url(),
                              settings.get_setting("AI_FALLBACK_API_KEY"),

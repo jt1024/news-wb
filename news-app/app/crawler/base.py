@@ -621,18 +621,48 @@ class Fetcher:
             return await self._curl_get(url)
 
     @staticmethod
+    def _detect_encoding(content: bytes, header_encoding: str | None) -> str:
+        """探测网页真实编码。
+
+        政务站常见「HTTP 头不带 charset、只在 HTML 里写 <meta charset=gb2312>」
+        的情况，此时 httpx 会默认按 utf-8 解码，中文全部变成乱码
+        （元江县等源曾整站乱码）。优先级：
+          1. HTTP 头明确声明且不是 utf-8 → 用它；
+          2. HTML 的 meta charset 声明 → 用它；
+          3. 内容像 UTF-8 → utf-8；
+          4. 兜底 gb18030（GB2312/GBK 的超集，能解出生僻字）。
+        """
+        head = content[:4096]
+        # 1) HTTP 头声明
+        enc = (header_encoding or "").strip().lower()
+        if enc and enc not in ("utf-8", "utf8", "us-ascii", "ascii"):
+            if enc in ("gb2312", "gbk", "gb-2312", "gb_2312"):
+                return "gb18030"
+            return enc
+        # 2) meta 声明
+        m = re.search(rb'charset\s*=\s*["\']?\s*([A-Za-z0-9_\-]+)', head, re.I)
+        if m:
+            meta = m.group(1).decode("ascii", "ignore").lower()
+            if meta in ("gb2312", "gbk", "gb-2312", "gb_2312"):
+                return "gb18030"
+            if meta not in ("utf-8", "utf8"):
+                return meta
+        # 3) 内容像不像 UTF-8
+        try:
+            content.decode("utf-8")
+            return "utf-8"
+        except UnicodeDecodeError:
+            pass
+        # 4) 兜底
+        return "gb18030"
+
+    @staticmethod
     def _decode(resp: httpx.Response) -> str:
-        enc = (resp.encoding or "utf-8").lower()
-        if enc == "utf-8":
-            return resp.text
-        # GB2312/GBK 是 GB18030 的子集，国台办等站点按窄字符集声明，
-        # 直接用大字符集解码可避免生僻字触发 UnicodeDecodeError。
-        if enc in ("gb2312", "gbk", "gb-2312", "gb_2312"):
-            enc = "gb18030"
+        enc = Fetcher._detect_encoding(resp.content, resp.encoding)
         try:
             return resp.content.decode(enc)
         except (UnicodeDecodeError, LookupError):
-            return resp.text
+            return resp.content.decode("gb18030", errors="replace")
 
     async def _curl_get(self, url: str, attempts: int = 4) -> str:
         """curl 子进程直连兜底。
@@ -675,14 +705,14 @@ class Fetcher:
                     await asyncio.sleep(2.0 * (attempt + 1))
                     continue
                 raise last_err
-            for enc in ("utf-8", "gb18030"):
-                try:
-                    text = stdout.decode(enc)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            else:
-                text = stdout.decode("utf-8", errors="ignore")
+            # curl 拿不到 HTTP 头里的 charset，只能从内容自身探测：
+            # 直接先试 utf-8 会把 GBK 字节序列宽松解码成乱码且不报错，
+            # 所以按 meta 声明 / UTF-8 合法性 / gb18030 兜底的顺序来。
+            enc = Fetcher._detect_encoding(stdout, None)
+            try:
+                text = stdout.decode(enc)
+            except (UnicodeDecodeError, LookupError):
+                text = stdout.decode("gb18030", errors="replace")
             if marker in text:
                 body, _, code = text.rpartition(marker)
                 code = code.strip()[:3]
@@ -699,13 +729,16 @@ class Fetcher:
             text = body
         return text
 
-    async def _curl_post(self, url: str, data: dict) -> str:
-        """用 curl 提交表单 POST（JSON 列表接口）。
+    async def _curl_post(self, url: str, data: dict, json_body: bool = False) -> str:
+        """用 curl 提交 POST（JSON 列表接口）。
 
         江西 jpaas 数融接口在 Python httpx 下报 SSL unsafe legacy renegotiation，
         curl 走系统 OpenSSL 可正常握手，故与 _curl_get 一样用子进程兜底。
         data 的键可写成 ``websiteCode[]`` 这类数组参数，curl --data-urlencode
         会原样编码，服务端按 jQuery $.ajax 约定解析。
+        json_body=True 时改为发送 JSON 请求体（Content-Type: application/json），
+        用于只认 JSON body 的接口（如青岛即墨 TRS 的 /display/document/page，
+        用表单格式提交会返回 "data": null）。
         """
         marker = "\n__CURL_HTTP_CODE__:"
         cmd = [
@@ -713,8 +746,13 @@ class Fetcher:
             "-A", config.USER_AGENT, "-H", "Accept-Language: zh-CN,zh;q=0.9",
             "-H", "X-Requested-With: XMLHttpRequest",
         ]
-        for key, value in (data or {}).items():
-            cmd += ["--data-urlencode", f"{key}={value}"]
+        if json_body:
+            import json as _json
+            cmd += ["-H", "Content-Type: application/json;charset=utf-8",
+                    "--data-binary", _json.dumps(data or {}, ensure_ascii=False)]
+        else:
+            for key, value in (data or {}).items():
+                cmd += ["--data-urlencode", f"{key}={value}"]
         cmd += ["-w", marker + "%{http_code}", url]
         await politeness.wait_turn(url)
         proc = await asyncio.create_subprocess_exec(
@@ -770,7 +808,10 @@ class Fetcher:
             api = _url(self.selectors.get("list_api") or self.source.list_url)
             if not api:
                 return []
-            raw = await self._curl_post(api, self.selectors.get("post_data") or {})
+            raw = await self._curl_post(
+                api, self.selectors.get("post_data") or {},
+                json_body=bool(self.selectors.get("post_json")),
+            )
             return self._parse_json_list(raw)[:max_items]
         if self.source.fetch_type == "html_api":
             api = _url(self.selectors.get("list_api") or self.source.list_url)
@@ -955,7 +996,8 @@ class Fetcher:
                              lambda m: str(a.get(m.group(1)) or ""), url_template)
             else:
                 url = str(a.get("url") or a.get("URL") or a.get("link")
-                          or a.get("linked_url") or "").strip()
+                          or a.get("linked_url") or a.get("docPubUrl")
+                          or "").strip()
             if not url:
                 # 江西：urls 是 JSON 字符串或 dict，取 pc 栏目地址；缺 pc 时退回 redirectUrl
                 urls = a.get("urls")
@@ -1048,11 +1090,31 @@ class Fetcher:
                 n += 1
             return n
 
-        if _article_href_count(nodes) < 5 and "<![CDATA[" in html:
-            for block in re.findall(r"<!\[CDATA\[(.*?)\]\]>", html, re.S):
-                if "<a" not in block:
-                    continue
-                nodes.extend(BeautifulSoup(block, "lxml").select(sel))
+        if _article_href_count(nodes) < 5:
+            # 情形一：TRS WCM / jpage 站点把首屏列表放在 <script> 里的
+            # <recordset><![CDATA[<li><a href=...>标题</a></li>]]> 中，lxml 不会把
+            # CDATA 里的 <a> 解析成元素。
+            if "<![CDATA[" in html:
+                for block in re.findall(r"<!\[CDATA\[(.*?)\]\]>", html, re.S):
+                    if "<a" not in block:
+                        continue
+                    nodes.extend(BeautifulSoup(block, "lxml").select(sel))
+            # 情形二：document.write('<a href="...">标题</a>') 动态输出列表
+            # （北京市房山区等），<a> 藏在 JS 字符串里，两种解析器都不认。
+            # 这里把脚本里 document.write 的 HTML 片段抠出来单独解析。
+            # 实现要点：JS 字符串里的引号常被转义（\'），用正则按引号配对会在
+            # 转义处提前截断，所以改为「按 document.write( 切分 → 再取首段引号内容」。
+            if _article_href_count(nodes) < 5:
+                for seg in html.split("document.write(")[1:]:
+                    m = re.match(r"\s*'((?:[^'\\]|\\.)*)'", seg[:600], re.S) \
+                        or re.match(r'\s*"((?:[^"\\]|\\.)*)"', seg[:600], re.S)
+                    if not m:
+                        continue
+                    frag = (m.group(1).replace('\\"', '"').replace("\\'", "'")
+                                .replace("\\/", "/"))
+                    if "<a" not in frag:
+                        continue
+                    nodes.extend(BeautifulSoup(frag, "lxml").select(sel))
         seen, items = set(), []
         for a in nodes:
             # 部分站点（如增城）链接写成 href=" http://..."，前导空格会让

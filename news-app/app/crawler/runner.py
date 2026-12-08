@@ -26,6 +26,33 @@ log = logging.getLogger("crawler")
 SKIP_TTL_DAYS = 30
 
 
+def _circuit_cooldown_elapsed(source: Source) -> bool:
+    """熔断源的冷却期是否已过（过了就放行一次试探性重试）。
+
+    没有这个机制时，源一旦累计到 CIRCUIT_FAIL_THRESHOLD 次失败就被永久跳过——
+    站点恢复后也再也不会被尝试，历史上的 318 个源就是这样被锁死的。
+    以 last_fetch_at（上次实际尝试时间）为基准判断冷却是否走完：
+      - 从未尝试过（None）→ 视为冷却已过，立刻放行；
+      - 距上次尝试超过 CIRCUIT_COOLDOWN_MINUTES → 放行。
+    """
+    fails = getattr(source, "consecutive_fail", 0) or 0
+    if fails < config.CIRCUIT_FAIL_THRESHOLD:
+        return True
+    last = getattr(source, "last_fetch_at", None)
+    if last is None:
+        return True
+    if isinstance(last, str):
+        try:
+            last = datetime.fromisoformat(last)
+        except ValueError:
+            return True
+    try:
+        elapsed = datetime.now() - last
+    except TypeError:
+        return True
+    return elapsed >= timedelta(minutes=config.CIRCUIT_COOLDOWN_MINUTES)
+
+
 def is_suppressed(db: Session, u_h: str) -> bool:
     """命中抑制表且未过期则跳过；过期记录顺手清理。"""
     row = db.get(SkippedURL, u_h)
@@ -341,10 +368,14 @@ async def run_fetch(
                 progress_cb({"phase": "抓取中", "done": i, "total": len(sources),
                              "current": source.name})
             fails = getattr(source, "consecutive_fail", 0) or 0
-            if fails >= config.CIRCUIT_FAIL_THRESHOLD:
+            if fails >= config.CIRCUIT_FAIL_THRESHOLD and not _circuit_cooldown_elapsed(source):
                 log.warning("source %s circuit open (%d fails), skip", source.name, fails)
                 skipped_circuit.append(source.name)
                 continue
+            if fails >= config.CIRCUIT_FAIL_THRESHOLD:
+                # 冷却期已过：放行一次试探性重试。成功则计数清零并恢复抓取；
+                # 失败则重新计数、再次进入冷却，避免永久锁死又不持续施压。
+                log.info("source %s circuit cooldown elapsed, retry once", source.name)
             fl = await fetch_source(source, db, max_items=max_items, page_max=page_max)
             results.append({
                 "source": source.name,

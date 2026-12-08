@@ -18,6 +18,8 @@ sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
 from sqlalchemy import select  # noqa: E402
+from sqlalchemy.exc import IntegrityError  # noqa: E402
+from sqlalchemy.orm.exc import StaleDataError  # noqa: E402
 
 from app import config  # noqa: E402
 from app.ai.client import AIQuotaError  # noqa: E402
@@ -69,11 +71,18 @@ def main():
                     failed += c_fail
                     db.commit()
                 for news in detail:
-                    if interpret_one(db, news):
-                        ok += 1
-                    else:
-                        failed += 1
-                    db.commit()
+                    try:
+                        if interpret_one(db, news):
+                            ok += 1
+                        else:
+                            failed += 1
+                        db.commit()
+                    except (StaleDataError, IntegrityError) as exc:
+                        # 偶发的并发写冲突（关联表/标签唯一约束），回滚本篇即可，
+                        # 该行仍是 fetched，下一轮会被重新捞起，不该让整个 worker 崩掉。
+                        db.rollback()
+                        print(f"{TAG} {type(exc).__name__} on #{news.id}, rolled back, will retry next wave",
+                              flush=True)
             except AIQuotaError as e:
                 db.commit()
                 print(f"{TAG} ABORT {time.strftime('%H:%M:%S')} 额度不足：{e}", flush=True)

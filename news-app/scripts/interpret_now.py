@@ -17,8 +17,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 
+from app import config  # noqa: E402
+
 DB = os.path.join(ROOT, "data", "news.db")
-WORKERS = 5
+# 并发数走配置（默认 1）。多 worker 并发打 MiniMax 会触发 429 踩踏，
+# 越重试越堵，还曾引发 StaleDataError；单 worker 串行实测稳定。
+WORKERS = config.INTERPRET_WORKERS
 BATCH = 20
 PREFIX = "interpret_now_w"
 
@@ -31,11 +35,19 @@ def pending() -> int:
 
 
 def quota_ok() -> bool:
-    from app.ai.client import chat, AIQuotaError
+    """探活：额度可用返回 True。
+
+    402（额度耗尽）与 429（请求限流）都算「暂时不可用」——限流是瞬时状态，
+    等下一个窗口重试即可，不该让守护脚本直接崩溃退出。
+    """
+    from app.ai.client import chat, AIQuotaError, AIRateLimitError
     try:
         chat([{"role": "user", "content": "回复OK"}], max_tokens=2000)
         return True
-    except AIQuotaError:
+    except (AIQuotaError, AIRateLimitError):
+        return False
+    except Exception:
+        # 网络抖动 / 模型返回异常等也不该让守护进程退出，等下一窗口再试。
         return False
 
 

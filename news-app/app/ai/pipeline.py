@@ -1,6 +1,7 @@
 """AI 解读流水线：批量解读 status=fetched 的新闻。"""
 import json
 import logging
+import random
 import re
 import time
 from datetime import datetime
@@ -11,8 +12,8 @@ from sqlalchemy.orm import Session
 
 from .. import config
 from ..db import SessionLocal
-from ..models import News, Tag
-from .client import AIQuotaError, AIRateLimitError, chat
+from ..models import News, NewsTag, Tag
+from .client import AIRefusedError, AIQuotaError, AIRateLimitError, chat
 from . import settings
 
 log = logging.getLogger("ai.pipeline")
@@ -41,7 +42,16 @@ POLICY_KEYWORDS = re.compile(
 # 模型侧明确拒答（如 422 内容审核）属于确定性失败：重试多少次结果都一样。
 # 若仍留在 status=fetched，每轮定时任务都会把这批文章重新捞出来，
 # 白白耗掉配额和时间，还会让「本轮解读」永远跑不完。429/402 单独处理，不在此列。
-PERMANENT_AI_ERROR_RE = re.compile(r"Client error '4(?!02|29)\d\d|HTTP 4(?!02|29)\d\d")
+# 422（内容被拒）另有降级片段重试兜底，降级也失败才落到这里。
+#
+# 要覆盖两种 4xx 文本格式：
+#   1. httpx 标准：Client error '422' / HTTP 422
+#   2. MiniMax 走 chat/completions 时返回体里带的中文文案：
+#      "https://api.minimax.chat/v1 返回 422：内容被模型安全策略拒绝"
+# 明确排除 402（额度，可恢复）与 429（限流，可恢复）。
+PERMANENT_AI_ERROR_RE = re.compile(
+    r"Client error '4(?!02|29)\d\d|HTTP 4(?!02|29)\d\d|返回 4(?!02|29)\d\d[：:]"
+)
 
 
 def is_permanent_ai_failure(err: str) -> bool:
@@ -68,6 +78,43 @@ def build_prompt(news: News) -> str:
         f"正文：\n{news.content_text[:4000]}\n\n"
         f"可选主题标签：{tags_hint}"
     )
+
+
+def build_prompt_with_body(news: News, body: str) -> str:
+    """与 build_prompt 相同，但用指定的正文片段（用于 422 降级重试）。"""
+    tags_hint = "、".join(ALLOWED_TAGS)
+    place = news.region_city or news.region_province or "全国"
+    return (
+        f"标题：{news.title}\n"
+        f"来源：{news.source.name}（{place}，发布于 {news.publish_time or '未知'}）\n"
+        f"正文：\n{body}\n\n"
+        f"可选主题标签：{tags_hint}"
+    )
+
+
+def fallback_bodies(news: News) -> list[str]:
+    """422（内容被拒）后的降级正文候选，按信息损失从小到大排列。
+
+    模型的安全策略是**片段级**的：同一篇文章，含有领导人讲话原文的前半段会被拒，
+    而叙述性的后半段通常能通过。所以整篇被拒时，依次尝试：
+      1. 后半段（保留叙述主体，丢掉前面的讲话引用）
+      2. 逐块试探（每块 700 字），命中即止
+    """
+    body = (news.content_text or "").strip()
+    if not body:
+        return []
+    cands: list[str] = []
+    half = len(body) // 2
+    if half >= 500:
+        tail = body[half:]
+        if len(tail) > 4000:
+            tail = tail[:4000]
+        cands.append(tail)
+    for start in range(0, min(len(body), 4000), 700):
+        chunk = body[start:start + 700]
+        if len(chunk) >= 300:
+            cands.append(chunk)
+    return cands
 
 
 def parse_llm_json(text: str) -> dict:
@@ -114,10 +161,38 @@ def interpret_one(db: Session, news: News, retries: int | None = None) -> bool:
             raise
         except AIRateLimitError as e:
             last_err = str(e)[:500]
-            wait = 3 * (2 ** attempt)  # 3s / 6s / 12s
-            log.warning("interpret #%s rate limited, sleep %ss (attempt %d)", news.id, wait, attempt + 1)
+            # 指数退避 + 随机抖动，避免多进程/多线程同时重试形成同步踩踏。
+            # 单 worker 下主要是给供应商限流窗口留恢复时间。
+            wait = 3 * (2 ** attempt) + random.uniform(0, 2)  # ~3-5s / 6-8s / 12-14s
+            log.warning("interpret #%s rate limited, sleep %.1fs (attempt %d)", news.id, wait, attempt + 1)
             time.sleep(wait)
             continue
+        except AIRefusedError as e:
+            # 422：整篇内容被模型安全策略拒绝。同模型重试无用，改用降级片段
+            # （后半段 / 逐块）重试一次——安全策略是片段级的，通常能通过。
+            last_err = str(e)[:500]
+            cands = fallback_bodies(news)
+            if not cands:
+                log.warning("interpret #%s refused (422) and no fallback body", news.id)
+                continue
+            log.info("interpret #%s refused (422), retry with degraded body", news.id)
+            for cand in cands:
+                try:
+                    raw = chat([
+                        {"role": "system", "content": PROMPT_SYSTEM},
+                        {"role": "user", "content": build_prompt_with_body(news, cand)},
+                    ], model=model, meta=meta)
+                    data = parse_llm_json(raw)
+                    break
+                except AIRefusedError:
+                    continue
+                except Exception as exc:  # noqa: BLE001
+                    last_err = str(exc)[:500]
+                    continue
+            else:
+                continue
+            _apply_result(db, news, data, meta.get("model") or model)
+            return True
         except Exception as e:  # noqa: BLE001
             last_err = str(e)[:500]
             log.warning("interpret #%s attempt %d failed: %s", news.id, attempt + 1, last_err)
@@ -158,10 +233,16 @@ def _apply_result(db: Session, news: News, data: dict, model: str = ""):
         news.content_type = "news"
 
     # 打标签
-    # 按 tag.id 判重：SQLAlchemy 会话里同一标签可能是不同 Python 实例，
-    # 用 `tag not in news.tags`（对象身份比较）会漏判，重复 append 到关联表
-    # 触发 news_tags 唯一约束 (news_id, tag_id) 冲突，导致整个 worker 崩溃退出。
-    existing_tag_ids = {t.id for t in news.tags if t.id is not None}
+    # 判重必须查关联表而非 `news.tags` relationship：后者是会话级缓存，
+    # 并发/重试时可能过期（明明已写入 association 却读到空），导致重复 append
+    # 触发 news_tags 唯一约束 (news_id, tag_id) 冲突，让 worker 整体崩掉。
+    # SQLAlchemy 默认在 execute 前 autoflush，本会话此前 append 的标签也会落库，
+    # 因此直接查库是权威且实时的。
+    existing_tag_ids = {
+        row[0] for row in db.execute(
+            select(NewsTag.tag_id).where(NewsTag.news_id == news.id)
+        ).all()
+    }
     for name in (data.get("tags") or [])[:3]:
         name = str(name).strip()[:40]
         if not name:
@@ -245,10 +326,21 @@ def interpret_rough_batch(db: Session, news_list: list[News],
             raise
         except AIRateLimitError as e:
             last_err = str(e)[:500]
-            wait = 3 * (2 ** attempt)
-            log.warning("rough batch rate limited, sleep %ss (attempt %d)", wait, attempt + 1)
+            wait = 3 * (2 ** attempt) + random.uniform(0, 2)
+            log.warning("rough batch rate limited, sleep %.1fs (attempt %d)", wait, attempt + 1)
             time.sleep(wait)
             continue
+        except AIRefusedError as e:
+            # 打包摘要里只要有一篇触发安全策略，整批都会 422——打包重试无用。
+            # 降级为逐篇走细致档 interpret_one：它带片段降级，能救回大部分；
+            # 真正顽固的会被标记 failed 终态，不再每轮反复捞起烧额度。
+            last_err = str(e)[:500]
+            log.warning("rough batch refused (422), falling back to per-article interpret")
+            ok = 0
+            for news in news_list:
+                if interpret_one(db, news):
+                    ok += 1
+            return ok, len(news_list) - ok
         except Exception as e:  # noqa: BLE001
             last_err = str(e)[:500]
             log.warning("rough batch attempt %d failed: %s", attempt + 1, last_err)
