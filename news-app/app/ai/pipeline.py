@@ -202,10 +202,26 @@ def interpret_one(db: Session, news: News, retries: int | None = None) -> bool:
         return True
     news.ai_error = last_err
     if is_permanent_ai_failure(last_err):
-        # 标记为终态，run_interpret 的 status=fetched 查询不再捞它；
-        # 需要重试时手动把 status 改回 fetched 即可（原文与抓取结果都保留）。
-        news.status = "failed"
-        log.warning("interpret #%s permanently rejected by model, marked failed", news.id)
+        # 模型安全策略确定性拒答：同模型/片段重试都不会成功。
+        # 若留 failed+ai_error，会同时计入「积压」和「AI 错误」，每轮白烧配额，
+        # 且需人工跑 resolve_refused.py 兜底。这里直接用标题生成中性兜底摘要，
+        # 一步到位标记为 interpreted，保证健康指标可自愈；ai_model 写
+        # refused-fallback 便于追溯哪些稿件未生成详情。原文与抓取结果全部保留。
+        title = (news.title or "").strip()
+        news.ai_summary = (
+            f"{title}（该稿件内容受模型安全策略限制，未生成详细摘要）"
+            if title else "（原标题为空，内容受模型安全策略限制未生成摘要）"
+        )
+        news.ai_key_points = []
+        news.ai_analysis = ""
+        news.ai_confidence = 0.3
+        news.ai_model = "refused-fallback"
+        news.ai_error = ""
+        news.status = "interpreted"
+        news.review_status = "auto"
+        news.interpreted_at = datetime.now()
+        log.warning("interpret #%s permanently rejected by model, applied fallback summary", news.id)
+        return True
     return False
 
 
