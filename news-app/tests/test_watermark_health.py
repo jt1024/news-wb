@@ -243,7 +243,13 @@ class ReportWatermarkTests(unittest.TestCase):
         self.assertIn("处置建议", html)
 
     def test_cold_start_section_shows_pending_not_alarm(self):
-        # 构造冷启动库：10 源仅 1 个有水位
+        # 构造冷启动库：10 源仅 1 个有水位。
+        # 日期必须相对 now 生成：report.load_watermark 用 datetime.now() 判定
+        # 冷启动窗口(COLD_START_MAX_AGE_DAYS)，写死日期会随时间推移失效。
+        from datetime import datetime as _dt, timedelta as _td
+        now = _dt.now()
+        recent_created = (now - _td(days=10)).strftime("%Y-%m-%d %H:%M:%S")
+        fresh_publish = (now - _td(days=1)).strftime("%Y-%m-%d %H:%M:%S")
         conn = sqlite3.connect(":memory:")
         conn.executescript("""
             CREATE TABLE sources (id INTEGER PRIMARY KEY, name TEXT, last_max_publish TEXT,
@@ -251,9 +257,9 @@ class ReportWatermarkTests(unittest.TestCase):
         """)
         for i in range(9):
             conn.execute("INSERT INTO sources (id,name,created_at) VALUES (?,?,?)",
-                         (i, f"待覆盖源{i}", "2026-09-01 00:00:00"))
+                         (i, f"待覆盖源{i}", recent_created))
         conn.execute("INSERT INTO sources (id,name,last_max_publish,created_at) VALUES (?,?,?,?)",
-                     (9, "有水位源", "2026-11-17 00:00:00", "2026-09-01 00:00:00"))
+                     (9, "有水位源", fresh_publish, recent_created))
         wm = report.load_watermark(conn)
         self.assertTrue(wm["cold_start"])
         self.assertEqual(wm["abnormal"], 0)
