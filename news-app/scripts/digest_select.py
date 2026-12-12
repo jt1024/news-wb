@@ -168,21 +168,29 @@ def main():
     print(f"精选 {len(uniq)} 篇 / 候选 {len(rows)} 篇，预估输入 ~{est_tokens} tokens")
 
     if args.build_prompt:
-        parts = [
-            "你是政经分析专家。以下是中国政务新闻当日精选（按层级排列）。"
-            "请输出日报：1) 每主题一段对比结论（谁先发、谁跟进、谁静默）；"
-            "2) 异常发现（措辞温差/阶段跃迁/试点首现）；3) 值得行动的信号。",
-        ]
-        for n in list(uniq.values())[:80]:
-            place = n.region_city or n.region_province or "全国"
-            parts.append(
-                f"### [{n.level}:{place}] {n.title}\n"
-                f"来源 {n.source.name if n.source else ''} | {str(n.publish_time or '')[:10]}\n"
-                f"摘要：{n.ai_summary or ''}\n正文：{(n.content_text or '')[:BODY_TRUNC]}"
-            )
         prompt_path = out_path.with_suffix(".prompt.md")
-        prompt_path.write_text("\n\n".join(parts), encoding="utf-8")
+        prompt_path.write_text(build_digest_prompt(list(uniq.values()), args.date),
+                               encoding="utf-8")
         print(f"日报 prompt 预览已写入 {prompt_path}")
+
+
+# 日报 prompt 组装：供 --build-prompt 预览与 digest_report.py 复用
+DIGEST_INSTRUCTION = (
+    "以下是中国政务新闻当日精选（按层级排列）。"
+)
+
+def build_digest_prompt(articles: list, date_label: str) -> str:
+    parts = [
+        f"主题日报输入（{date_label}）。{DIGEST_INSTRUCTION}"
+    ]
+    for n in articles[:80]:
+        place = n.region_city or n.region_province or "全国"
+        parts.append(
+            f"### [{n.level}:{place}] {n.title}\n"
+            f"来源 {n.source.name if n.source else ''} | {str(n.publish_time or '')[:10]}\n"
+            f"摘要：{n.ai_summary or ''}\n正文：{(n.content_text or '')[:BODY_TRUNC]}"
+        )
+    return "\n\n".join(parts)
 
 
 if __name__ == "__main__":
