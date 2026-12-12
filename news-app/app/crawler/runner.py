@@ -8,6 +8,7 @@
 """
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -348,13 +349,35 @@ async def fetch_source(
     return fetch_log
 
 
+def _make_timeout_fetch_log(source: Source) -> FetchLog:
+    """为「单源抓取超时」补一条失败记录。
+
+    语义与 fetch_source 的异常分支一致：状态 error、不推进水位、
+    连续失败计数 +1（用于日常抓取熔断）。超时通常意味着站点侧异常或
+    响应极慢，计入熔断可以让它自动进入冷却，避免每轮都白等一轮超时。
+    """
+    now = datetime.now()
+    fl = FetchLog(source_id=source.id, started_at=now, finished_at=now,
+                  status="error", found=0, inserted=0, duplicated=0,
+                  error=f"抓取超时（>{config.FETCH_SOURCE_TIMEOUT_SECONDS:.0f}s）")
+    source.consecutive_fail = (getattr(source, "consecutive_fail", 0) or 0) + 1
+    source.last_fetch_at = now
+    return fl
+
+
 async def run_fetch(
     source_id: int | None = None,
     max_items: int | None = None,
     progress_cb=None,
     page_max: int | None = None,
+    budget_seconds: float | None = None,
 ) -> dict:
-    """抓取全部启用源（或指定源）。带熔断与全局请求预算。"""
+    """抓取全部启用源（或指定源）。带熔断与全局请求预算。
+
+    budget_seconds：整轮时间预算（秒，默认 config.FETCH_ROUND_BUDGET_SECONDS）。
+    超时后立即优雅收尾——已抓的源照常入库，未抓的留到下一轮，不会像以前那样
+    被个别 502 死站拖到整轮跑满十几小时，把后续解读与定时轮次全部饿死。
+    """
     db = SessionLocal()
     try:
         q = select(Source).where(Source.enabled == True)  # noqa: E712
@@ -363,7 +386,15 @@ async def run_fetch(
         sources = db.execute(q).scalars().all()
         results = []
         skipped_circuit = []
+        timed_out_sources: list[str] = []
+        budget = budget_seconds if budget_seconds is not None else config.FETCH_ROUND_BUDGET_SECONDS
+        deadline = time.monotonic() + budget if budget and budget > 0 else None
         for i, source in enumerate(sources):
+            if deadline is not None and time.monotonic() >= deadline:
+                log.warning("fetch round budget exhausted (%.0fs), %d source(s) left for next round",
+                            budget, len(sources) - i)
+                timed_out_sources = [s.name for s in sources[i:]]
+                break
             if progress_cb:
                 progress_cb({"phase": "抓取中", "done": i, "total": len(sources),
                              "current": source.name})
@@ -376,7 +407,19 @@ async def run_fetch(
                 # 冷却期已过：放行一次试探性重试。成功则计数清零并恢复抓取；
                 # 失败则重新计数、再次进入冷却，避免永久锁死又不持续施压。
                 log.info("source %s circuit cooldown elapsed, retry once", source.name)
-            fl = await fetch_source(source, db, max_items=max_items, page_max=page_max)
+            try:
+                fl = await asyncio.wait_for(
+                    fetch_source(source, db, max_items=max_items, page_max=page_max),
+                    timeout=config.FETCH_SOURCE_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                # 单源超时：记为失败并让熔断计数增长（fetch_source 内部已写 fetch_logs，
+                # 这里只补一条失败记录），下一个源继续，不让死站耗光整轮预算。
+                log.warning("source %s timeout after %.0fs, skip",
+                            source.name, config.FETCH_SOURCE_TIMEOUT_SECONDS)
+                fl = _make_timeout_fetch_log(source)
+                db.add(fl)
+                db.commit()
             results.append({
                 "source": source.name,
                 "status": fl.status,
@@ -386,7 +429,8 @@ async def run_fetch(
                 "error": fl.error,
             })
         return {"sources": len(results), "results": results,
-                "circuit_skipped": skipped_circuit}
+                "circuit_skipped": skipped_circuit,
+                "timed_out": timed_out_sources}
     finally:
         db.close()
 

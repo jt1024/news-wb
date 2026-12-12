@@ -4,6 +4,7 @@
 """
 import asyncio
 import logging
+import time
 import uuid
 from datetime import datetime
 
@@ -127,7 +128,7 @@ async def generate_report_and_notify() -> dict:
 
 
 async def _run_pipeline():
-    """每日全流程：抓取 → 循环解读 → 数据库热备 → 生成执行报告并推送。
+    """每日全流程：抓取 → 有限解读 → 数据库热备 → 生成执行报告并推送。
 
     本函数不带锁，由调用方用 round_guard.round_lock() 保证互斥：
     Web 服务内的 APScheduler 与独立脚本 scripts/run_round.py 共用它。
@@ -135,6 +136,11 @@ async def _run_pipeline():
     解读、备份、报告三段各自异常隔离：任何一段失败都不能阻断后续步骤。
     尤其是 AI 额度耗尽时，必须仍然发出告警和报告——否则用户反而收不到
     任何消息，完全不知道系统已经降级。
+
+    2026-12-12 改造：抓取与解读各自加独立超时，解读最多消化有限批次后
+    即收尾。原先解读无限循环、且串在抓取之后，导致抓取卡死（个别站点持续
+    502）时解读永远轮不到，后续定时轮次又因占着 round.lock 全部被跳过。
+    积压的持续消化改由独立的解读常驻任务（scripts/interpret_daemon.py）负责。
     """
     from .ai.client import AIQuotaError
     from .ai.pipeline import run_interpret
@@ -143,12 +149,22 @@ async def _run_pipeline():
     from .notifier import push_alert
 
     log.info("daily job start")
-    await run_fetch()
+    # 抓取有自身的时间预算，这里再加一道流水线级超时兜底。
+    try:
+        await asyncio.wait_for(run_fetch(), timeout=config.PIPELINE_FETCH_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        log.error("fetch stage exceeded %.0fs, skipped to next stage",
+                  config.PIPELINE_FETCH_TIMEOUT_SECONDS)
 
     from .ai import settings
     if settings.enabled():
+        deadline = time.monotonic() + config.PIPELINE_INTERPRET_TIMEOUT_SECONDS
         try:
-            for _ in range(50):  # 最多消化 50 批，批大小可配（INTERPRET_BATCH_SIZE）
+            for _ in range(config.PIPELINE_INTERPRET_MAX_BATCHES):
+                if time.monotonic() >= deadline:
+                    log.info("interpret stage reached %.0fs budget, leave rest to daemon",
+                             config.PIPELINE_INTERPRET_TIMEOUT_SECONDS)
+                    break
                 r = await asyncio.to_thread(run_interpret, 0)
                 if r["processed"] == 0:
                     break

@@ -217,6 +217,53 @@ def trigger_report() -> str:
         return f"补发报告失败：{str(ex)[:120]}"
 
 
+def interpret_daemon_alive() -> bool:
+    """解读常驻进程是否在跑。"""
+    try:
+        out = subprocess.run(["pgrep", "-f", "interpret_daemon.py"],
+                             capture_output=True, text=True, timeout=5, check=False)
+        return bool(out.stdout.strip())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def pending_interpret() -> int:
+    """待解读积压篇数。"""
+    try:
+        with sqlite3.connect(DB, timeout=10) as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM news WHERE status='fetched'").fetchone()[0]
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def ensure_interpret_daemon() -> str:
+    """积压超阈值但解读守护没在跑时，把它拉起来。
+
+    这是静默自愈：积压本身不是故障，不该给用户发告警噪音，
+    但解读长期没人干才是真问题（2026-12-12 事故就是连续四天无人解读）。
+    """
+    threshold = env_int("WATCHDOG_INTERPRET_THRESHOLD", 200)
+    n = pending_interpret()
+    if n < threshold:
+        return ""
+    if interpret_daemon_alive():
+        return ""
+    try:
+        with open(ROOT / "data" / "interpret_daemon.out.log", "ab") as out:
+            out.write(f"\n=== {datetime.now():%Y-%m-%d %H:%M:%S} watchdog 拉起解读守护 ===\n".encode())
+            out.flush()
+        proc = subprocess.Popen(
+            [sys.executable, "-u", str(ROOT / "scripts" / "interpret_daemon.py")],
+            cwd=str(ROOT), stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        return f"解读守护已拉起（PID {proc.pid}），当前积压 {n} 篇"
+    except Exception as ex:  # noqa: BLE001
+        return f"解读守护拉起失败：{str(ex)[:120]}"
+    except Exception as ex:  # noqa: BLE001
+        return f"补发报告失败：{str(ex)[:120]}"
+
+
 def check_once(*, dry_run: bool = False, auto_recover: bool = True,
                auto_run: bool = True) -> int:
     with exclusive_lock("watchdog") as got:
@@ -269,6 +316,11 @@ def _check_once(*, dry_run: bool, auto_recover: bool, auto_run: bool) -> int:
         state["last_issue"] = False
         save_state(state)
         log_line("检查正常（不推送，避免噪音）")
+        # 解读守护是静默自愈：积压不是故障，不发告警，但守护没跑要拉起来。
+        if not dry_run:
+            msg = ensure_interpret_daemon()
+            if msg:
+                log_line(msg)
         return 0
 
     names = {"service": "Web 服务掉线", "round": "定时轮次未执行",
@@ -285,6 +337,10 @@ def _check_once(*, dry_run: bool, auto_recover: bool, auto_run: bool) -> int:
             actions.append(f"- **自动补跑**：已触发过，{retry_min} 分钟内不重复启动，等待本轮结果")
         if "report" in issues and auto_run:
             actions.append(f"- **补发报告**：{trigger_report()}")
+        # 解读守护自愈：无论服务是否异常都应执行，积压是独立于抓取的问题。
+        msg = ensure_interpret_daemon()
+        if msg:
+            actions.append(f"- **解读守护**：{msg}")
 
     key = alert_key(issues, due)
     title = f"【兜底告警】{' / '.join(names[i] for i in issues)}"

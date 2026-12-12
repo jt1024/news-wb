@@ -128,6 +128,22 @@ CIRCUIT_FAIL_THRESHOLD = int(os.getenv("CIRCUIT_FAIL_THRESHOLD", "3"))
 CIRCUIT_COOLDOWN_MINUTES = int(os.getenv("CIRCUIT_COOLDOWN_MINUTES", "60"))
 # 每轮全局发起的列表页请求上限，兜底防止异常站点拖垮整轮。
 MAX_LIST_REQUESTS_PER_ROUND = int(os.getenv("MAX_LIST_REQUESTS_PER_ROUND", "800"))
+# 单轮抓取的整体时间预算（秒）。超过即优雅收尾：已抓的源照常入库，
+# 剩下的源留到下一轮。2026-12-12 事故：多个站点持续 502，每站 httpx 超时
+# + curl fallback 要 15~20 秒，599 源串行跑满 17 小时，把整条流水线（含解读）
+# 全部饿死，后续定时轮次因「maximum number of running instances reached」全被跳过。
+FETCH_ROUND_BUDGET_SECONDS = int(os.getenv("FETCH_ROUND_BUDGET_SECONDS", "2400"))
+# 单个源的最长抓取时间（秒）。超时算该源失败并进入熔断计数，
+# 避免个别死站把整轮时间预算耗光。
+FETCH_SOURCE_TIMEOUT_SECONDS = float(os.getenv("FETCH_SOURCE_TIMEOUT_SECONDS", "90"))
+# 流水线内「抓取」阶段的独立超时（秒）。抓取自身已有时间预算，这里再加一道
+# 兜底，保证即使内部逻辑出 bug 也不会占住 round.lock 把后续轮次全部饿死。
+PIPELINE_FETCH_TIMEOUT_SECONDS = int(os.getenv("PIPELINE_FETCH_TIMEOUT_SECONDS", "2700"))
+# 流水线内「解读」阶段的最长时间（秒）。达到上限就收尾并把剩余积压交给
+# 独立的解读常驻任务继续消化——解读不该阻塞抓取与后续定时轮次。
+PIPELINE_INTERPRET_TIMEOUT_SECONDS = int(os.getenv("PIPELINE_INTERPRET_TIMEOUT_SECONDS", "1800"))
+# 流水线内解读最多循环多少批（每批 INTERPRET_BATCH_SIZE 篇）。
+PIPELINE_INTERPRET_MAX_BATCHES = int(os.getenv("PIPELINE_INTERPRET_MAX_BATCHES", "50"))
 
 # ---- 创宇盾新版 412 挑战（卫健委 / 药监局）----
 # 这类 WAF 的外链混淆 JS 需要完整浏览器 DOM，quickjs 解不了；用本机 Chrome
@@ -163,6 +179,14 @@ INTERPRET_RETRIES = int(os.getenv("INTERPRET_RETRIES", "2"))
 # 会触发 429 限流踩踏（越重试越堵），且并发写标签会引发 StaleDataError。
 # 单 worker 串行实测单次请求约 2s，450 篇细致档约 19 分钟即可消化，稳定优先。
 INTERPRET_WORKERS = max(1, int(os.getenv("INTERPRET_WORKERS", "1")))
+# 解读常驻服务（scripts/interpret_daemon.py）的空闲轮询间隔秒数。
+# 守护进程消化完积压后按此间隔轮询，新稿进来即处理，不必等人工干预。
+INTERPRET_DAEMON_IDLE_SECONDS = int(os.getenv("INTERPRET_DAEMON_IDLE_SECONDS", "120"))
+# 解读守护的并发线程数。默认 3：实测 3 并发单请求均在 1~2s 内返回且无 429，
+# 相比串行可把消化速率提升约 3 倍。再往上容易撞供应商限流，不划算。
+INTERPRET_DAEMON_WORKERS = max(1, int(os.getenv("INTERPRET_DAEMON_WORKERS", "3")))
+# 解读守护单轮最多消化多少篇（够用即可，避免一次跑太久看不到进度）。
+INTERPRET_DAEMON_BATCH = int(os.getenv("INTERPRET_DAEMON_BATCH", "200"))
 # 两档解读：分界日当天及之后走细致解读（逐篇全量），之前走粗略解读
 # （一次 AI 调用打包多篇，只出短摘要），既省 token 又提速。
 ROUGH_INTERPRET_CUTOFF = os.getenv("ROUGH_INTERPRET_CUTOFF", "2026-10-01")
