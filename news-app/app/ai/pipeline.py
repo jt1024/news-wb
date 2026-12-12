@@ -27,12 +27,20 @@ PROMPT_SYSTEM = (
     'analysis(影响与政策信号解读，150字内，客观克制)；'
     'confidence(0到1的置信度)；'
     'tags(1-3个主题标签，从给定列表选择，也可自拟)；'
-    'content_type(news|notice|policy|interpretation|procurement其一)。'
+    'content_type(news|notice|policy|interpretation|procurement其一)；'
+    'beneficiary(受益方，从 business=企业|family=家庭|investor=投资者|'
+    "government=政府机关|public=社会公众|none=无特定对象 中选1-3个，"
+    "英文逗号分隔，如 business,investor)；"
+    'action_deadline(文中明确的申报/办理/实施等行动截止日期，输出 YYYY-MM-DD；'
+    "长期有效或持续性政策填 ongoing；没有明确行动窗口填 none)。"
     "只输出 JSON，不要其他文字。"
 )
 
 ALLOWED_TAGS = ["经济", "科技", "民生", "教育", "医疗", "住房", "交通", "营商环境",
                 "产业", "招采", "人事", "安全", "生态环保", "文旅", "农业", "其他"]
+
+# 受益方合法取值：超出白名单的输出直接丢弃，避免模型自拟脏值污染筛选维度
+ALLOWED_BENEFICIARIES = ("business", "family", "investor", "government", "public", "none")
 
 # 政策文件特征关键词：命中则用强模型精读
 POLICY_KEYWORDS = re.compile(
@@ -217,6 +225,8 @@ def interpret_one(db: Session, news: News, retries: int | None = None) -> bool:
         news.ai_confidence = 0.3
         news.ai_model = "refused-fallback"
         news.ai_error = ""
+        news.ai_beneficiary = ""
+        news.ai_action_deadline = ""
         news.status = "interpreted"
         news.review_status = "auto"
         news.interpreted_at = datetime.now()
@@ -247,6 +257,14 @@ def _apply_result(db: Session, news: News, data: dict, model: str = ""):
     news.content_type = data.get("content_type", "news")
     if news.content_type not in ("news", "notice", "policy", "interpretation", "procurement"):
         news.content_type = "news"
+
+    # 受益方与行动窗口：白名单过滤，模型自拟的脏值直接丢弃；
+    # 中文逗号兼容处理；最多保留 3 个受益方
+    raw_b = str(data.get("beneficiary", "")).lower().replace("，", ",")
+    benefs = [v.strip() for v in raw_b.split(",") if v.strip() in ALLOWED_BENEFICIARIES]
+    news.ai_beneficiary = ",".join(benefs[:3])
+    deadline = str(data.get("action_deadline", "")).strip()[:40]
+    news.ai_action_deadline = deadline
 
     # 打标签
     # 判重必须查关联表而非 `news.tags` relationship：后者是会话级缓存，
@@ -384,6 +402,8 @@ def interpret_rough_batch(db: Session, news_list: list[News],
             news.ai_model = meta.get("model") or settings.model()
             news.ai_error = ""
             news.content_type = "news"
+            news.ai_beneficiary = ""
+            news.ai_action_deadline = ""
             news.tags = list(news.tags)  # 不新增标签
             news.status = "interpreted"
             news.review_status = "auto"

@@ -36,6 +36,8 @@ def _brief(n: News) -> dict:
         "level": n.level,
         "source": n.source.name if n.source else "",
         "content_type": n.content_type,
+        "beneficiary": n.ai_beneficiary or "",
+        "action_deadline": n.ai_action_deadline or "",
         "tags": [t.name for t in n.tags],
         "publish_time": n.publish_time.isoformat() if n.publish_time else None,
         "url": n.url,
@@ -54,6 +56,8 @@ def list_news(
     area: str = "",
     type_: str = Query("", alias="type"),
     tag: str = "",
+    # 受益方筛选：business/family/investor/government/public/none，按逗号分隔存储 LIKE 匹配
+    beneficiary: str = "",
     q: str = "",
     start: str = "",
     end: str = "",
@@ -97,6 +101,8 @@ def list_news(
         stmt = stmt.where(News.content_type == type_)
     if tag:
         stmt = stmt.where(News.tags.any(Tag.name == tag))
+    if beneficiary:
+        stmt = stmt.where(News.ai_beneficiary.like(f"%{beneficiary}%"))
     if q:
         like = f"%{q}%"
         stmt = stmt.where(or_(News.title.like(like), News.content_text.like(like), News.ai_summary.like(like)))

@@ -259,5 +259,59 @@ class TagDedupTests(TwoTierBase):
         self.assertEqual(tag_count, 2, "重复解读不得重复插入关联")
 
 
+class BeneficiaryDeadlineTests(TwoTierBase):
+    """受益方与行动窗口：白名单过滤、逗号兼容、长度钳制与字段写入。"""
+
+    def _news(self):
+        from app.models import News, Source
+        src = Source(name="受益方源-" + uuid4().hex, list_url="https://x.gov.cn/index.html")
+        self.sdb.add(src)
+        self.sdb.commit()
+        n = News(title="受益方测试", content_text="内容" * 50, content_html="",
+                 url=f"https://x.gov.cn/{uuid4().hex}.html",
+                 url_hash=uuid4().hex, title_hash=uuid4().hex,
+                 simhash_hex="", source_id=src.id, level="district",
+                 status="fetched", publish_time=datetime.now())
+        self.sdb.add(n)
+        self.sdb.commit()
+        return n
+
+    def _apply(self, news, extra):
+        data = {"summary": "摘要", "key_points": [], "analysis": "",
+                "confidence": 0.9, "tags": [], "content_type": "news"}
+        data.update(extra)
+        self.pipeline._apply_result(self.sdb, news, data)
+
+    def test_beneficiary_whitelist(self):
+        news = self._news()
+        # 合法值保留、自拟脏值（中文/编造）丢弃、顺序保持
+        self._apply(news, {"beneficiary": "business,家庭,investor,fake_org"})
+        self.sdb.commit()
+        self.assertEqual(news.ai_beneficiary, "business,investor")
+
+    def test_beneficiary_chinese_comma_and_cap(self):
+        news = self._news()
+        # 中文逗号兼容；超过 3 个截断
+        self._apply(news, {"beneficiary": "family，government，public，investor"})
+        self.sdb.commit()
+        self.assertEqual(news.ai_beneficiary, "family,government,public")
+
+    def test_deadline_passthrough_and_clamp(self):
+        news = self._news()
+        self._apply(news, {"action_deadline": "2026-12-31"})
+        self.sdb.commit()
+        self.assertEqual(news.ai_action_deadline, "2026-12-31")
+        news2 = self._news()
+        self._apply(news2, {"action_deadline": "x" * 80})
+        self.assertEqual(len(news2.ai_action_deadline), 40)
+
+    def test_missing_defaults_empty(self):
+        news = self._news()
+        self._apply(news, {})
+        self.sdb.commit()
+        self.assertEqual(news.ai_beneficiary, "")
+        self.assertEqual(news.ai_action_deadline, "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,6 +81,10 @@ class News(Base):
     ai_confidence: Mapped[float] = mapped_column(Float, default=0.0)
     ai_model: Mapped[str] = mapped_column(String(50), default="")
     ai_error: Mapped[str] = mapped_column(Text, default="")
+    # 受益方维度标签：business/family/investor/government/public/none，多个英文逗号分隔
+    ai_beneficiary: Mapped[str] = mapped_column(String(30), default="")
+    # 行动窗口：YYYY-MM-DD 具体截止日 | ongoing 长期有效 | none 无明确窗口
+    ai_action_deadline: Mapped[str] = mapped_column(String(40), default="")
     interpreted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     tags: Mapped[list["Tag"]] = relationship(secondary="news_tags", lazy="selectin")
