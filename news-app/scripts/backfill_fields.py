@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import select, text  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
 from app.models import News  # noqa: E402
 from app.ai.client import chat, AIQuotaError, AIRateLimitError  # noqa: E402
@@ -188,9 +188,9 @@ def main():
             for nid, r in results.items():
                 if nid in done:
                     continue
-                db.execute(
+                db.execute(text(
                     "update news set ai_beneficiary=:b, ai_keywords=:k, "
-                    "ai_action_deadline=:d where id=:i",
+                    "ai_action_deadline=:d where id=:i"),
                     {"b": r["beneficiary"], "k": r["keywords"],
                      "d": r["deadline"], "i": nid})
                 done.add(nid)
