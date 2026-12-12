@@ -115,6 +115,9 @@ def _migrate(engine):
         if "ai_action_deadline" not in cols:
             conn.execute(text("ALTER TABLE news ADD COLUMN ai_action_deadline VARCHAR(40) DEFAULT ''"))
             conn.commit()
+        if "ai_keywords" not in cols:
+            conn.execute(text("ALTER TABLE news ADD COLUMN ai_keywords TEXT DEFAULT ''"))
+            conn.commit()
         cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sources)"))]
         if "last_max_publish" not in cols:
             conn.execute(text("ALTER TABLE sources ADD COLUMN last_max_publish DATETIME"))

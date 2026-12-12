@@ -313,5 +313,68 @@ class BeneficiaryDeadlineTests(TwoTierBase):
         self.assertEqual(news.ai_action_deadline, "")
 
 
+class KeywordTagTests(TwoTierBase):
+    """细分关键词字段与受控标签词表。"""
+
+    def _news(self):
+        from app.models import News, Source
+        src = Source(name="关键词源-" + uuid4().hex, list_url="https://x.gov.cn/index.html")
+        self.sdb.add(src)
+        self.sdb.commit()
+        n = News(title="关键词测试", content_text="内容" * 50, content_html="",
+                 url=f"https://x.gov.cn/{uuid4().hex}.html",
+                 url_hash=uuid4().hex, title_hash=uuid4().hex,
+                 simhash_hex="", source_id=src.id, level="district",
+                 status="fetched", publish_time=datetime.now())
+        self.sdb.add(n)
+        self.sdb.commit()
+        return n
+
+    def _apply(self, news, extra):
+        data = {"summary": "摘要", "key_points": [], "analysis": "",
+                "confidence": 0.9, "tags": [], "content_type": "news"}
+        data.update(extra)
+        self.pipeline._apply_result(self.sdb, news, data)
+
+    def test_keywords_list_and_cap(self):
+        news = self._news()
+        # list 输入；超过 6 个截断
+        self._apply(news, {"keywords": ["数据要素", "适老化改造", "零基预算",
+                                        "a", "b", "c", "d"]})
+        self.sdb.commit()
+        self.assertEqual(news.ai_keywords, "数据要素,适老化改造,零基预算,a,b,c")
+
+    def test_keywords_string_separators(self):
+        news = self._news()
+        # 字符串输入兼容中英文分隔符
+        self._apply(news, {"keywords": "数字政府，城市大脑、基层减负;一网通办"})
+        self.assertEqual(news.ai_keywords, "数字政府,城市大脑,基层减负,一网通办")
+
+    def test_tags_closed_vocabulary(self):
+        news = self._news()
+        # 词表外的自拟标签不落库；词表内的正常关联
+        self._apply(news, {"tags": ["民生", "法治宣传", "营商环境", "福安市"]})
+        self.sdb.commit()
+        names = {t.name for t in news.tags}
+        self.assertEqual(names, {"民生", "营商环境"})
+
+    def test_missing_keywords_default_empty(self):
+        news = self._news()
+        self._apply(news, {})
+        self.sdb.commit()
+        self.assertEqual(news.ai_keywords, "")
+
+    def test_reinterpret_replaces_old_tags(self):
+        news = self._news()
+        # 第一次解读打上标签；重解读换主题后旧标签应被整体替换而非叠加
+        self._apply(news, {"tags": ["民生", "安全"]})
+        self.sdb.commit()
+        self.assertEqual({t.name for t in news.tags}, {"民生", "安全"})
+        self._apply(news, {"tags": ["产业", "营商环境"]})
+        self.sdb.commit()
+        self.sdb.expire_all()
+        self.assertEqual({t.name for t in news.tags}, {"产业", "营商环境"})
+
+
 if __name__ == "__main__":
     unittest.main()

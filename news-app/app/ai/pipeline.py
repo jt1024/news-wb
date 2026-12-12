@@ -26,7 +26,10 @@ PROMPT_SYSTEM = (
     "禁止输出字典/JSON/花括号格式)；"
     'analysis(影响与政策信号解读，150字内，客观克制)；'
     'confidence(0到1的置信度)；'
-    'tags(1-3个主题标签，从给定列表选择，也可自拟)；'
+    'tags(1-3个主题标签，只能从给定的可选主题标签列表中逐字选择，'
+    "禁止自拟、禁止修改名称、禁止输出列表之外的词)；"
+    'keywords(3-6个细分关键词，自由短语，捕捉 tags 装不下的具体主题，'
+    '如"数据要素""适老化改造""零基预算"，英文逗号分隔，每个20字内)；'
     'content_type(news|notice|policy|interpretation|procurement其一)；'
     'beneficiary(受益方，从 business=企业|family=家庭|investor=投资者|'
     "government=政府机关|public=社会公众|none=无特定对象 中选1-3个，"
@@ -36,8 +39,11 @@ PROMPT_SYSTEM = (
     "只输出 JSON，不要其他文字。"
 )
 
-ALLOWED_TAGS = ["经济", "科技", "民生", "教育", "医疗", "住房", "交通", "营商环境",
-                "产业", "招采", "人事", "安全", "生态环保", "文旅", "农业", "其他"]
+# 受控主题词表（25 个）：与 scripts/migrate_tags.py 的 THEMES 保持一致。
+# 标签只接受此表内的词，模型自拟的一律丢弃——细分主题走 keywords 自由字段。
+ALLOWED_TAGS = ["经济", "金融", "科技", "产业", "农业", "乡村振兴", "民生", "教育",
+                "医疗", "养老", "住房", "交通", "营商环境", "招采", "安全", "生态环保",
+                "文旅", "体育", "就业", "人事", "党建", "法治", "基层治理", "外交", "其他"]
 
 # 受益方合法取值：超出白名单的输出直接丢弃，避免模型自拟脏值污染筛选维度
 ALLOWED_BENEFICIARIES = ("business", "family", "investor", "government", "public", "none")
@@ -227,6 +233,7 @@ def interpret_one(db: Session, news: News, retries: int | None = None) -> bool:
         news.ai_error = ""
         news.ai_beneficiary = ""
         news.ai_action_deadline = ""
+        news.ai_keywords = ""
         news.status = "interpreted"
         news.review_status = "auto"
         news.interpreted_at = datetime.now()
@@ -266,20 +273,33 @@ def _apply_result(db: Session, news: News, data: dict, model: str = ""):
     deadline = str(data.get("action_deadline", "")).strip()[:40]
     news.ai_action_deadline = deadline
 
-    # 打标签
-    # 判重必须查关联表而非 `news.tags` relationship：后者是会话级缓存，
-    # 并发/重试时可能过期（明明已写入 association 却读到空），导致重复 append
-    # 触发 news_tags 唯一约束 (news_id, tag_id) 冲突，让 worker 整体崩掉。
-    # SQLAlchemy 默认在 execute 前 autoflush，本会话此前 append 的标签也会落库，
-    # 因此直接查库是权威且实时的。
-    existing_tag_ids = {
-        row[0] for row in db.execute(
-            select(NewsTag.tag_id).where(NewsTag.news_id == news.id)
-        ).all()
-    }
+    # 细分关键词（自由词）：list 或逗号/顿号分隔字符串均可，最多 6 个、每个 20 字
+    raw_k = data.get("keywords", [])
+    if isinstance(raw_k, str):
+        parts = re.split(r"[,，、;；]", raw_k)
+    elif isinstance(raw_k, list):
+        parts = [str(x) for x in raw_k]
+    else:
+        parts = []
+    kws = [p.strip()[:20] for p in parts if p.strip()]
+    news.ai_keywords = ",".join(kws[:6])
+
+    # 打标签（受控词表）：模型自拟的词直接丢弃，不建新 Tag 行
+    # 重解读时先清空旧关联再写入：新一次解读结果完整代表当前文章，
+    # 避免「旧主题残留 + 新主题追加」越叠越多、超出 1-3 个的约束
+    from sqlalchemy import delete as _delete
+    # 重解读时整体替换旧标签：先删 DB 关联行，再让 relationship 缓存失效，
+    # 后续 append 按空集合重建。不用 clear()：它会把刚被 SQL 删掉的行
+    # 再排一次 ORM 删除，flush 时行已不存在而触发 StaleDataError。
+    db.execute(_delete(NewsTag).where(NewsTag.news_id == news.id))
+    db.expire(news, ["tags"])
+    existing_tag_ids: set[int] = set()
     for name in (data.get("tags") or [])[:3]:
         name = str(name).strip()[:40]
         if not name:
+            continue
+        # 受控词表硬过滤：词表外的自拟标签不落库（细分主题由 keywords 字段承接）
+        if name not in ALLOWED_TAGS:
             continue
         tag = db.execute(select(Tag).where(Tag.name == name)).scalar_one_or_none()
         if not tag:
@@ -404,6 +424,7 @@ def interpret_rough_batch(db: Session, news_list: list[News],
             news.content_type = "news"
             news.ai_beneficiary = ""
             news.ai_action_deadline = ""
+            news.ai_keywords = ""
             news.tags = list(news.tags)  # 不新增标签
             news.status = "interpreted"
             news.review_status = "auto"
