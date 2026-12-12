@@ -1,7 +1,7 @@
 """AI 主题日报生成：日报流水线第二步。
 
 复用 digest_select 的精选逻辑，按主题逐个调 AI 输出日报（当日脉络 /
-异常发现 / 经营雷达 / 行动信号），写入 data/digest/<日期>-<主题>-日报.md，并生成索引。
+异常发现 / 市场映射 / 经营雷达 / 行动信号），写入 data/digest/<日期>-<主题>-日报.md，并生成索引。
 精选数量不足 --min-picked 的主题自动跳过，控制成本。
 
 用法（cwd = news-app）：
@@ -30,25 +30,39 @@ from digest_select import THEMES, DEFAULT_QUOTA, pick_articles, build_digest_pro
 
 REPORT_SYSTEM = (
     "你是顶级政经分析师，为中国政务新闻情报库撰写每日主题日报。"
-    "基于给定的当日精选政务新闻（已按层级排列，正文可能截断），输出中文日报，包含四部分："
+    "基于给定的当日精选政务新闻（已按层级排列，正文可能截断），输出中文日报，包含五部分："
     "## 一、当日脉络（按信号强度梳理这一天该主题的政策动向，指明谁先发、谁跟进、谁缺位）"
     "## 二、异常发现（明确标注：措辞温差=不同层级对同一事项的表述差异；阶段跃迁=某事项从征求意见直接跳到落实等异常推进；试点首现=某地首次出现的做法；没有发现就如实说没有）"
-    "## 三、经营雷达（面向已有企业的防守视角，四类信号分小点，没有的类别如实说没有："
+    "## 三、市场映射（证券投资人视角：把当日政策映射到 A股/港股板块与产业链环节，"
+    "分小点输出：受益板块=政策利好直接指向的板块与环节；承压板块=受监管/限产/管制影响的板块；"
+    "传导时点=业绩兑现路径与未来催化剂（申报/招标/试点扩围等时间节点）。"
+    "只映射到板块与环节层面，不推荐个股、不构成投资建议；输入信息不足时如实说明）"
+    "## 四、经营雷达（面向已有企业的防守视角，四类信号分小点，没有的类别如实说没有："
     "成本合规=社保/环保/数据安全/税务等将抬高经营成本的监管动向；"
     "产业链=上下游所在地区的限产/置换/园区/行业监管动向；"
     "申报窗口=补贴、专项资金、资质申报的开放与截止信息；"
     "竞争情报=座谈会/表彰/扶持名单中暴露的企业与项目信息）"
-    "## 四、行动信号（列出未来30天内值得媒体跟进/企业关注/个人办事的具体线索，每条注明出处文章层级与地区）"
-    "要求：客观克制，结论必须能对应到输入中的具体文章，不编造；总长1000-1500字。"
+    "## 五、行动信号（列出未来30天内的具体行动线索，分两组："
+    "企业向=值得企业跟进/申报/投标/BD的线索；家庭向=值得个人办事/申领/规避风险的线索；"
+    "每条注明出处文章层级与地区）"
+    "要求：客观克制，结论必须能对应到输入中的具体文章，不编造；总长1200-1800字。"
 )
 
 MAX_ARTICLES = 80
-MAX_OUTPUT_TOKENS = 8000
+MAX_OUTPUT_TOKENS = 16000
 RATE_RETRIES = 4
 
 
+def _strip_think(raw: str) -> str:
+    """剥离思考块；未闭合的 <think>（被截断）整段丢弃。"""
+    if "</think>" in raw:
+        return re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
+    return raw.split("<think>", 1)[0].strip()
+
+
 def call_report(prompt: str) -> str:
-    """调 AI 出日报，限流自动退避重试；额度耗尽抛 AIQuotaError 由上层中止。"""
+    """调 AI 出日报，限流自动退避重试；额度耗尽抛 AIQuotaError 由上层中止。
+    空结果（思考耗尽输出预算、正文为空）也触发重试。"""
     for attempt in range(RATE_RETRIES):
         try:
             raw = chat(
@@ -56,14 +70,17 @@ def call_report(prompt: str) -> str:
                  {"role": "user", "content": prompt}],
                 model=ai_settings.strong_model(), max_tokens=MAX_OUTPUT_TOKENS,
             )
-            return re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
+            report = _strip_think(raw)
+            if len(report) >= 200:
+                return report
+            print(f"    正文为空/过短（思考耗尽输出预算，raw {len(raw)} 字符），重试 {attempt+1}/{RATE_RETRIES}")
         except AIQuotaError:
             raise
         except AIRateLimitError as e:
             wait = 15 * (2 ** attempt) + 3
             print(f"    限流，{wait}s 后重试（{attempt+1}/{RATE_RETRIES}）：{str(e)[:60]}")
             time.sleep(wait)
-    raise RuntimeError("连续限流，放弃本主题")
+    raise RuntimeError("连续失败（限流或空输出），放弃本主题")
 
 
 def main():
