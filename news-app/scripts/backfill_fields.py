@@ -29,11 +29,13 @@ from app.db import SessionLocal  # noqa: E402
 from app.models import News  # noqa: E402
 from app.ai.client import chat, AIQuotaError, AIRateLimitError  # noqa: E402
 from app.ai import settings as ai_settings  # noqa: E402
-from app.ai.pipeline import ALLOWED_BENEFICIARIES  # noqa: E402
+from app.ai.pipeline import (  # noqa: E402
+    ALLOWED_BENEFICIARIES, PERMANENT_AI_ERROR_RE,
+)
 
 BATCH = 20
 MAX_TOKENS = 12000
-RATE_RETRIES = 4
+RATE_RETRIES = 8
 SUMMARY_TRUNC = 180
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -60,8 +62,12 @@ def _strip_think(raw: str) -> str:
     return raw.split("<think>", 1)[0].strip()
 
 
+class PermanentBatchError(RuntimeError):
+    """422 内容审核拒绝等确定性失败：重试无用，需拆分批次。"""
+
+
 def call_batch(listing: str) -> str:
-    """调 AI 归类一批，限流/空输出等异常统一退避重试；402 抛出由上层中止。"""
+    """调 AI 归类一批；402 抛出中止，422 确定性拒绝立即抛错由上层拆分。"""
     prompt = PROMPT_TMPL.format(listing=listing)
     for attempt in range(RATE_RETRIES):
         try:
@@ -74,10 +80,47 @@ def call_batch(listing: str) -> str:
         except AIQuotaError:
             raise
         except Exception as e:  # noqa: BLE001
-            wait = 5 * (attempt + 1)
+            if PERMANENT_AI_ERROR_RE.search(str(e)):
+                raise PermanentBatchError(str(e)) from e
+            # 402/429 之外的 4xx 视为确定性拒绝
+            if "HTTP 4" in str(e) or "返回 4" in str(e):
+                raise PermanentBatchError(str(e)) from e
+            wait = min(10 * (attempt + 1), 60)
             print(f"    批次异常（{str(e)[:70]}），{wait}s 后重试 {attempt+1}/{RATE_RETRIES}")
             time.sleep(wait)
     raise RuntimeError("连续失败，放弃本批")
+
+
+def make_listing(batch) -> str:
+    return "\n".join(
+        f"{i}. id={nid} 标题：{t}｜摘要：{s}"
+        for i, (nid, t, s) in enumerate(batch, 1))
+
+
+def process_group(batch, depth=0) -> dict[int, dict]:
+    """422 时对半拆分重试（安全策略是片段级的）；单篇仍被拒就跳过。"""
+    if not batch:
+        return {}
+    try:
+        raw = call_batch(make_listing(batch))
+    except PermanentBatchError:
+        if len(batch) == 1:
+            print(f"    单篇 id={batch[0][0]} 被安全策略拒绝，跳过（下次重跑再试）")
+            return {}
+        mid = len(batch) // 2
+        print(f"    批次 {len(batch)} 篇被拒，对半拆分重试（{mid}+{len(batch)-mid}）")
+        time.sleep(2)
+        out = process_group(batch[:mid], depth + 1)
+        out.update(process_group(batch[mid:], depth + 1))
+        return out
+    parsed = parse_batch(raw)
+    out = {}
+    for i, (nid, _t, _s) in enumerate(batch, 1):
+        if i in parsed:
+            out[nid] = parsed[i]
+        elif nid in parsed:
+            out[nid] = parsed[nid]
+    return out
 
 
 def parse_batch(raw: str) -> dict[int, dict]:
@@ -157,35 +200,25 @@ def main():
     t0 = time.time()
     processed = 0
     aborted = None
+    failed_batches = 0
     for bi in range(0, len(todo), BATCH):
         batch = todo[bi:bi + BATCH]
-        listing = "\n".join(
-            f"{i}. id={nid} 标题：{t}｜摘要：{s}" for i, (nid, t, s) in enumerate(batch, 1))
         try:
-            raw = call_batch(listing)
+            batch_results = process_group(batch)
+            results.update(batch_results)
         except AIQuotaError as e:
             aborted = f"额度不足中止：{str(e)[:60]}"
             print(aborted)
             break
         except Exception as e:  # noqa: BLE001
-            aborted = f"连续失败中止：{str(e)[:80]}"
-            print(aborted)
-            break
-        parsed = parse_batch(raw)
-        hit = 0
-        for i, (nid, _t, _s) in enumerate(batch, 1):
-            # AI 按编号应答，但 listing 里同时给了 id=，两种键都兼容
-            r = parsed.get(nid) or parsed.get(i)
-            if r:
-                results[nid] = r
-                hit += 1
-        processed += len(batch)
-        elapsed = time.time() - t0
-        print(f"  批次 {bi//BATCH+1}: 命中 {hit}/{len(batch)}"
-              f"（累计 {len(results)}，{elapsed/60:.1f} 分钟）")
+            failed_batches += 1
+            print(f"  批次 {bi//BATCH+1} 放弃（{str(e)[:60]}），该批留待重跑补上")
+            time.sleep(3)
+            continue
+        written = 0
         if not args.dry_run:
             # 短事务逐批写库，与守护进程互不阻塞
-            for nid, r in results.items():
+            for nid, r in batch_results.items():
                 if nid in done:
                     continue
                 db.execute(text(
@@ -194,8 +227,13 @@ def main():
                     {"b": r["beneficiary"], "k": r["keywords"],
                      "d": r["deadline"], "i": nid})
                 done.add(nid)
+                written += 1
             db.commit()
             save_progress(done)
+        processed += len(batch)
+        elapsed = time.time() - t0
+        print(f"  批次 {bi//BATCH+1}: 解析 {len(batch_results)}/写库 {written}"
+              f"（累计落盘 {len(done)}，{elapsed/60:.1f} 分钟）")
         time.sleep(1)  # 温和限速
 
     if not args.dry_run:
@@ -204,10 +242,13 @@ def main():
     # 质量报告
     out_lines = [
         f"# 回填样本质量报告（近{args.days}天，{mode}）",
-        f"- 处理 {processed} 篇 / 成功解析 {len(results)} 篇 / 耗时 {(time.time()-t0)/60:.1f} 分钟",
+        f"- 处理 {processed} 篇 / 成功解析 {len(results)} 篇 / 放弃批次 {failed_batches}"
+        f" / 耗时 {(time.time()-t0)/60:.1f} 分钟",
     ]
     if aborted:
         out_lines.append(f"- ⚠️ {aborted}")
+    if failed_batches:
+        out_lines.append("- ⚠️ 放弃的批次未写进度文件，重跑同一命令即可自动补上")
     if results:
         from collections import Counter
         bc: Counter = Counter()
